@@ -72,6 +72,23 @@ export function upsertBadge(parent, slotKey, badgeEl, opts = {}) {
     badgeEl.classList.add(opts.extraClass);
   }
 
+  if (
+    opts.mode === 'after' &&
+    !badgeEl.classList.contains('bili-ip-badge--banner') &&
+    !badgeEl.classList.contains('bili-ip-badge--card-row') &&
+    typeof getComputedStyle === 'function'
+  ) {
+    try {
+      const cs = getComputedStyle(opts.refEl || parent);
+      if (cs.fontSize) badgeEl.style.fontSize = cs.fontSize;
+      if (cs.lineHeight && cs.lineHeight !== 'normal') {
+        badgeEl.style.lineHeight = cs.lineHeight;
+      }
+    } catch {
+      // ignore style lookup errors
+    }
+  }
+
   const searchRoot =
     (opts.mode === 'after' || opts.mode === 'before') && parent.parentNode
       ? parent.parentNode
@@ -80,7 +97,9 @@ export function upsertBadge(parent, slotKey, badgeEl, opts = {}) {
   if (existing) {
     if (
       existing.textContent === badgeEl.textContent &&
-      existing.getAttribute('data-bili-ip-kind') === badgeEl.getAttribute('data-bili-ip-kind')
+      existing.getAttribute('data-bili-ip-kind') === badgeEl.getAttribute('data-bili-ip-kind') &&
+      existing.style.fontSize === badgeEl.style.fontSize &&
+      existing.style.lineHeight === badgeEl.style.lineHeight
     ) {
       return true;
     }

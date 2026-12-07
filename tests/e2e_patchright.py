@@ -503,13 +503,25 @@ def run_e2e():
         page.goto('https://space.bilibili.com/946974/dynamic', wait_until='domcontentloaded', timeout=30000)
         page.wait_for_timeout(4500)
         dyn_space = page.evaluate("""() => {
-            const pubBadges = [...document.querySelectorAll('.bili-dyn-item [data-bili-ip-kind="publish"]')].map(e => e.textContent.trim());
-            const titleBadges = [...document.querySelectorAll('.bili-dyn-item .bili-dyn-title [data-bili-ip-kind]')].map(e => e.textContent.trim());
-            return { pubCount: pubBadges.length, titleCount: titleBadges.length, pubSample: pubBadges.slice(0, 4) };
+            const pubBadges = [...document.querySelectorAll('.bili-dyn-item [data-bili-ip-kind="publish"]')];
+            const titleBadges = [...document.querySelectorAll('.bili-dyn-item .bili-dyn-title [data-bili-ip-kind]')];
+            const firstBadge = pubBadges[0];
+            const firstTime = firstBadge?.closest('.bili-dyn-item')?.querySelector('.bili-dyn-time');
+            const bcs = firstBadge ? getComputedStyle(firstBadge) : null;
+            const tcs = firstTime ? getComputedStyle(firstTime) : null;
+            return {
+                pubCount: pubBadges.length,
+                titleCount: titleBadges.length,
+                pubSample: pubBadges.slice(0, 4).map(e => e.textContent.trim()),
+                typoMatch: !!(bcs && tcs && bcs.fontSize === tcs.fontSize && bcs.lineHeight === tcs.lineHeight),
+                badgeTypo: bcs ? { fontSize: bcs.fontSize, lineHeight: bcs.lineHeight } : null,
+                timeTypo: tcs ? { fontSize: tcs.fontSize, lineHeight: tcs.lineHeight } : null,
+            };
         }""")
         print('  Space Dynamic badges:', dyn_space)
         assert dyn_space['pubCount'] >= 1 and any(t.startswith('IP属地：') for t in dyn_space['pubSample']), f'Expected native IP属地： badges on dynamic tab, got {dyn_space}'
         assert dyn_space['titleCount'] == 0, f'Expected 0 badges on .bili-dyn-title (App parity), got {dyn_space}'
+        assert dyn_space['typoMatch'], f'Dynamic badge typography mismatch: {dyn_space}'
         page.screenshot(path=str(ARTIFACTS_DIR / '05_space_dynamic.png'))
 
         # ==========================================================
@@ -544,6 +556,34 @@ def run_e2e():
         print('  t.bilibili.com hover card:', classic_hover)
         assert classic_hover and classic_hover['text'].startswith('IP属地：') and not classic_hover['inHeader'], f'Expected native IP属地 row outside header on classic hover card, got {classic_hover}'
         page.screenshot(path=str(ARTIFACTS_DIR / '06_dynamic_feed_and_hover.png'))
+
+        # ==========================================================
+        # 4b. DYNAMIC DETAIL TYPOGRAPHY REGRESSION (t.bilibili.com/1279100011662016553)
+        # ==========================================================
+        print('[4b] Testing Dynamic Detail Typography (t.bilibili.com/1279100011662016553)...')
+        page.goto('https://t.bilibili.com/1279100011662016553', wait_until='domcontentloaded', timeout=30000)
+        page.wait_for_function(
+            "() => !!document.querySelector('.bili-dyn-item [data-bili-ip-slot=\"dyn-pub-ip\"]')",
+            timeout=12000,
+        )
+        page.wait_for_timeout(500)
+        dyn_detail_typo = page.evaluate("""() => {
+            const badge = document.querySelector('.bili-dyn-item [data-bili-ip-slot="dyn-pub-ip"]');
+            const timeEl = document.querySelector('.bili-dyn-item .bili-dyn-time');
+            const bcs = badge ? getComputedStyle(badge) : null;
+            const tcs = timeEl ? getComputedStyle(timeEl) : null;
+            return {
+                text: badge?.textContent?.trim() || '',
+                badgeTypo: bcs ? { fontSize: bcs.fontSize, lineHeight: bcs.lineHeight } : null,
+                timeTypo: tcs ? { fontSize: tcs.fontSize, lineHeight: tcs.lineHeight } : null,
+            };
+        }""")
+        print('  Dynamic detail typography:', dyn_detail_typo)
+        assert dyn_detail_typo['text'].startswith('IP属地：'), f'Expected dynamic detail IP, got {dyn_detail_typo}'
+        assert dyn_detail_typo['badgeTypo'] == dyn_detail_typo['timeTypo'], (
+            f'Typography mismatch with .bili-dyn-time: {dyn_detail_typo}'
+        )
+        page.screenshot(path=str(ARTIFACTS_DIR / '06b_dynamic_detail_typography.png'))
 
         # ==========================================================
         # 5. OPUS PAGE + OPUS COMMENTS

@@ -1,6 +1,6 @@
 {
   "name": "bili-ip",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "private": true,
   "type": "module",
   "description": "Tampermonkey userscript for displaying Home IP and Publish IP across Bilibili Web components",

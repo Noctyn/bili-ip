@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Bilibili IP 属地显示
 // @namespace    https://github.com/bili-ip/bili-ip
-// @version      1.2.1
+// @version      1.2.2
 // @description  参照哔哩哔哩 App 展示方式，为网页版个人主页、用户名片、视频详情、评论区及动态/专栏显示原生风格 IP 属地
 // @author       bili-ip
 // @match        https://www.bilibili.com/*
@@ -912,9 +912,9 @@
     border: none;
     background: transparent;
     color: var(--text3, #9499a0);
-    font-size: inherit;
+    font-size: 13px;
     font-weight: 400;
-    line-height: inherit;
+    line-height: 18px;
     letter-spacing: 0;
     vertical-align: baseline;
     white-space: nowrap;
@@ -1000,7 +1000,7 @@
   html[data-theme="dark"] .bili-ip-badge:not(.bili-ip-badge--banner),
   html.bili_dark .bili-ip-badge:not(.bili-ip-badge--banner),
   :host([dark]) .bili-ip-badge:not(.bili-ip-badge--banner) {
-    color: var(--text3, #8d9299);
+    color: var(--text3, #757a81);
   }
 
   html.night-mode .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
@@ -1012,7 +1012,7 @@
 
   @media (prefers-color-scheme: dark) {
     .bili-ip-badge:not(.bili-ip-badge--banner) {
-      color: var(--text3, #8d9299);
+      color: var(--text3, #757a81);
     }
     .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover {
       color: #36b9ec;
@@ -2738,7 +2738,7 @@
       if (opts.onChanged) opts.onChanged();
     });
     const ver = document.createElement('span');
-    ver.textContent = 'bili-ip v1.2.1';
+    ver.textContent = 'bili-ip v1.2.2';
     footer.append(cacheBtn, ver);
     panel.appendChild(footer);
 
@@ -2818,6 +2818,23 @@
       badgeEl.classList.add(opts.extraClass);
     }
 
+    if (
+      opts.mode === 'after' &&
+      !badgeEl.classList.contains('bili-ip-badge--banner') &&
+      !badgeEl.classList.contains('bili-ip-badge--card-row') &&
+      typeof getComputedStyle === 'function'
+    ) {
+      try {
+        const cs = getComputedStyle(opts.refEl || parent);
+        if (cs.fontSize) badgeEl.style.fontSize = cs.fontSize;
+        if (cs.lineHeight && cs.lineHeight !== 'normal') {
+          badgeEl.style.lineHeight = cs.lineHeight;
+        }
+      } catch {
+        // ignore style lookup errors
+      }
+    }
+
     const searchRoot =
       (opts.mode === 'after' || opts.mode === 'before') && parent.parentNode
         ? parent.parentNode
@@ -2826,7 +2843,9 @@
     if (existing) {
       if (
         existing.textContent === badgeEl.textContent &&
-        existing.getAttribute('data-bili-ip-kind') === badgeEl.getAttribute('data-bili-ip-kind')
+        existing.getAttribute('data-bili-ip-kind') === badgeEl.getAttribute('data-bili-ip-kind') &&
+        existing.style.fontSize === badgeEl.style.fontSize &&
+        existing.style.lineHeight === badgeEl.style.lineHeight
       ) {
         return true;
       }

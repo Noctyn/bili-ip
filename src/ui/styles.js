@@ -14,9 +14,9 @@ export const BILI_IP_BADGE_CSS = `
   border: none;
   background: transparent;
   color: var(--text3, #9499a0);
-  font-size: inherit;
+  font-size: 13px;
   font-weight: 400;
-  line-height: inherit;
+  line-height: 18px;
   letter-spacing: 0;
   vertical-align: baseline;
   white-space: nowrap;
@@ -102,7 +102,7 @@ html.night-mode .bili-ip-badge:not(.bili-ip-badge--banner),
 html[data-theme="dark"] .bili-ip-badge:not(.bili-ip-badge--banner),
 html.bili_dark .bili-ip-badge:not(.bili-ip-badge--banner),
 :host([dark]) .bili-ip-badge:not(.bili-ip-badge--banner) {
-  color: var(--text3, #8d9299);
+  color: var(--text3, #757a81);
 }
 
 html.night-mode .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
@@ -114,7 +114,7 @@ html.bili_dark .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
 
 @media (prefers-color-scheme: dark) {
   .bili-ip-badge:not(.bili-ip-badge--banner) {
-    color: var(--text3, #8d9299);
+    color: var(--text3, #757a81);
   }
   .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover {
     color: #36b9ec;
