@@ -11,7 +11,7 @@ const outFile = path.join(rootDir, 'bili-ip.user.js');
 const METADATA = `// ==UserScript==
 // @name         Bilibili IP 属地增强显示 (区分主页IP与发布IP)
 // @namespace    https://github.com/bili-ip/bili-ip
-// @version      1.1.0
+// @version      1.1.1
 // @description  为 B 站网页版主页、悬浮卡片、视频详情/推荐卡片、评论区、动态与专栏显示 IP 属地，并严格区分「主页 IP（账号近期常用属地）」与「发布 IP（内容发布时的属地）」
 // @author       bili-ip
 // @match        https://www.bilibili.com/*

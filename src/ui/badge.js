@@ -2,6 +2,7 @@
  * Safe DOM badge factory and idempotent upsert helper.
  * Uses document.createElement + textContent + static SVG paths (no innerHTML with untrusted text).
  */
+import { isHostHydrating } from '../core/hydration.js';
 import { ensureShadowStyle } from './styles.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -100,7 +101,8 @@ export function createIpBadge({
  * @param {{ mode?: 'append' | 'after' | 'before', refEl?: Element | null, extraClass?: string }} [opts]
  */
 export function upsertBadge(parent, slotKey, badgeEl, opts = {}) {
-  if (!parent) return;
+  if (!parent || !parent.isConnected) return false;
+  if (isHostHydrating(parent)) return false;
   const root = parent.getRootNode && parent.getRootNode();
   if (root && root instanceof ShadowRoot) {
     ensureShadowStyle(root);
@@ -121,29 +123,34 @@ export function upsertBadge(parent, slotKey, badgeEl, opts = {}) {
       existing.textContent === badgeEl.textContent &&
       existing.getAttribute('data-bili-ip-kind') === badgeEl.getAttribute('data-bili-ip-kind')
     ) {
-      return;
+      return true;
     }
     existing.replaceWith(badgeEl);
-    return;
+    return true;
   }
 
   if (opts.mode === 'after') {
     const ref = opts.refEl || parent;
     if (ref.parentNode) {
       ref.parentNode.insertBefore(badgeEl, ref.nextSibling);
+      return true;
     }
+    return false;
   } else if (opts.mode === 'before') {
     const ref = opts.refEl || parent;
     if (ref.parentNode) {
       ref.parentNode.insertBefore(badgeEl, ref);
+      return true;
     }
+    return false;
   } else {
     parent.appendChild(badgeEl);
+    return true;
   }
 }
 
 export function removeBadge(container, slotKey) {
-  if (!container) return;
+  if (!container || isHostHydrating(container)) return;
   const existing = container.querySelector(`[data-bili-ip-slot="${slotKey}"]`);
   if (existing) existing.remove();
 }

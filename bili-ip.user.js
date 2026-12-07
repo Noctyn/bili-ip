@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Bilibili IP 属地增强显示 (区分主页IP与发布IP)
 // @namespace    https://github.com/bili-ip/bili-ip
-// @version      1.1.0
+// @version      1.1.1
 // @description  为 B 站网页版主页、悬浮卡片、视频详情/推荐卡片、评论区、动态与专栏显示 IP 属地，并严格区分「主页 IP（账号近期常用属地）」与「发布 IP（内容发布时的属地）」
 // @author       bili-ip
 // @match        https://www.bilibili.com/*
@@ -208,6 +208,216 @@
     const next = { ...getSettings(), ...partial };
     gmSet(SETTINGS_KEY, next);
     return next;
+  }
+
+  // --- src/core/hydration.js ---
+  /**
+   * SSR Hydration Gate to prevent mutating Bilibili DOM before Vue 2/3 finishes hydration.
+   *
+   * Bilibili video pages serve Vue 2 SSR markup (`#app[data-server-rendered="true"]`) and defer
+   * loading `video.*.js` (`__INITIAL_STATE__.insertScripts`). Mutating any descendant inside `#app`
+   * before `$mount('#app')` finishes triggers a hydration bailout -> `#app` rebuild -> duplicate
+   * `BiliHeader` initialization -> 64px blank `#biliMainHeader`.
+   */
+
+  function readVueMarker(obj) {
+    if (!obj || (typeof obj !== 'object' && typeof obj !== 'function')) return false;
+    return Boolean(obj.__vue__ || obj.__vue_app__ || obj.__vueParentComponent);
+  }
+
+  /**
+   * Check if a DOM node carries a mounted Vue 2 or Vue 3 instance.
+   * @param {any} node
+   * @returns {boolean}
+   */
+  function hasVueInstance(node) {
+    if (!node) return false;
+    if (readVueMarker(node)) return true;
+    if (node.wrappedJSObject && readVueMarker(node.wrappedJSObject)) return true;
+    return false;
+  }
+
+  /**
+   * Determine if `host` (or its SSR root `#app`) is still awaiting Vue hydration.
+   * Hard gate: returns `true` unconditionally while SSR markers or unmounted deferred scripts persist.
+   * @param {Element | null | undefined} host
+   * @param {Window | any} [win]
+   * @param {Document | any} [doc]
+   * @returns {boolean}
+   */
+  function isHostHydrating(
+    host,
+    win = pageWindow,
+    doc = typeof document !== 'undefined' ? document : null
+  ) {
+    if (!doc) return false;
+
+    // 1) Host or any ancestor (including traversing ShadowRoot host boundaries) still has Vue 2 SSR marker
+    let node = host;
+    while (node) {
+      if (typeof node.getAttribute === 'function' && node.getAttribute('data-server-rendered') !== null) {
+        return true;
+      }
+      node = node.parentNode || node.host || null;
+    }
+
+    const app = typeof doc.getElementById === 'function' ? doc.getElementById('app') : null;
+    if (app && typeof app.getAttribute === 'function' && app.getAttribute('data-server-rendered') !== null) {
+      return true;
+    }
+
+    // 2) Deferred SSR pages (`__INITIAL_STATE__.insertScripts`) must have Vue mounted before DOM edits
+    const state = win?.__INITIAL_STATE__;
+    const isDeferredSsr = !!(state && Array.isArray(state.insertScripts) && state.insertScripts.length > 0);
+    if (isDeferredSsr && app) {
+      if (hasVueInstance(app) || hasVueInstance(app.firstElementChild)) {
+        return false;
+      }
+      node = host;
+      while (node) {
+        if (hasVueInstance(node)) return false;
+        node = node.parentNode || node.host || null;
+      }
+      return true;
+    }
+
+    return false;
+  }
+
+  /**
+   * Check document-level SSR hydration status.
+   * @param {Window | any} [win]
+   * @param {Document | any} [doc]
+   * @returns {boolean}
+   */
+  function isDocumentHydrating(
+    win = pageWindow,
+    doc = typeof document !== 'undefined' ? document : null
+  ) {
+    if (!doc) return false;
+    const app = typeof doc.getElementById === 'function' ? doc.getElementById('app') : null;
+    if (app) {
+      return isHostHydrating(app, win, doc);
+    }
+    if (typeof doc.querySelector === 'function' && doc.querySelector('[data-server-rendered]')) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Create a lifecycle gate ensuring load + SSR hydration + brief post-hydration settle
+   * all complete before any DOM observers or badge injections run.
+   */
+  function createHydrationGate({
+    win = pageWindow,
+    doc = typeof document !== 'undefined' ? document : null,
+    postLoadWaitMs = 400,
+    settleMs = 600,
+    loadFallbackMs = 8000,
+    now = () => Date.now(),
+  } = {}) {
+    let pageLoadStamp = doc && doc.readyState === 'complete' ? 0 : -1;
+    let domReadyStamp = doc && doc.readyState && doc.readyState !== 'loading' ? now() : 0;
+    let hydratedAt = 0;
+
+    const onLoad = () => {
+      if (pageLoadStamp < 0) pageLoadStamp = now();
+    };
+    const onDomReady = () => {
+      if (domReadyStamp === 0) domReadyStamp = now();
+    };
+
+    if (pageLoadStamp < 0 && win && typeof win.addEventListener === 'function') {
+      win.addEventListener('load', onLoad, { once: true });
+    }
+    if (domReadyStamp === 0 && doc && typeof doc.addEventListener === 'function') {
+      doc.addEventListener('DOMContentLoaded', onDomReady, { once: true });
+    }
+
+    function markLoaded(ts = now()) {
+      pageLoadStamp = ts;
+    }
+
+    function markDomReady(ts = now()) {
+      domReadyStamp = ts;
+    }
+
+    function resetSettle() {
+      hydratedAt = 0;
+    }
+
+    function canInject(host = null) {
+      if (isDocumentHydrating(win, doc) || (host && isHostHydrating(host, win, doc))) {
+        hydratedAt = 0;
+        return false;
+      }
+
+      const t = now();
+      const loadReady =
+        pageLoadStamp === 0 ||
+        (pageLoadStamp > 0 && t - pageLoadStamp >= postLoadWaitMs) ||
+        (domReadyStamp > 0 && t - domReadyStamp >= loadFallbackMs);
+
+      if (!loadReady) {
+        hydratedAt = 0;
+        return false;
+      }
+
+      if (hydratedAt === 0) {
+        hydratedAt = t;
+        return false;
+      }
+
+      return t - hydratedAt >= settleMs;
+    }
+
+    function whenReady(callback, pollMs = 200) {
+      if (canInject()) {
+        callback();
+        return () => {};
+      }
+
+      let timer = null;
+      let done = false;
+
+      const cleanup = () => {
+        if (timer !== null) {
+          clearInterval(timer);
+          timer = null;
+        }
+        if (win && typeof win.removeEventListener === 'function') {
+          win.removeEventListener('load', check);
+        }
+      };
+
+      const check = () => {
+        if (done) return;
+        if (canInject()) {
+          done = true;
+          cleanup();
+          callback();
+        }
+      };
+
+      timer = setInterval(check, pollMs);
+      if (win && typeof win.addEventListener === 'function') {
+        win.addEventListener('load', check, { once: true });
+      }
+
+      return () => {
+        done = true;
+        cleanup();
+      };
+    }
+
+    return {
+      markLoaded,
+      markDomReady,
+      resetSettle,
+      canInject,
+      whenReady,
+    };
   }
 
   // --- src/core/location.js ---
@@ -2736,7 +2946,7 @@
       if (opts.onChanged) opts.onChanged();
     });
     const ver = document.createElement('span');
-    ver.textContent = 'bili-ip v1.1.0';
+    ver.textContent = 'bili-ip v1.1.1';
     footer.append(cacheBtn, ver);
     panel.appendChild(footer);
 
@@ -2845,7 +3055,8 @@
    * @param {{ mode?: 'append' | 'after' | 'before', refEl?: Element | null, extraClass?: string }} [opts]
    */
   function upsertBadge(parent, slotKey, badgeEl, opts = {}) {
-    if (!parent) return;
+    if (!parent || !parent.isConnected) return false;
+    if (isHostHydrating(parent)) return false;
     const root = parent.getRootNode && parent.getRootNode();
     if (root && root instanceof ShadowRoot) {
       ensureShadowStyle(root);
@@ -2866,28 +3077,33 @@
         existing.textContent === badgeEl.textContent &&
         existing.getAttribute('data-bili-ip-kind') === badgeEl.getAttribute('data-bili-ip-kind')
       ) {
-        return;
+        return true;
       }
       existing.replaceWith(badgeEl);
-      return;
+      return true;
     }
 
     if (opts.mode === 'after') {
       const ref = opts.refEl || parent;
       if (ref.parentNode) {
         ref.parentNode.insertBefore(badgeEl, ref.nextSibling);
+        return true;
       }
+      return false;
     } else if (opts.mode === 'before') {
       const ref = opts.refEl || parent;
       if (ref.parentNode) {
         ref.parentNode.insertBefore(badgeEl, ref);
+        return true;
       }
+      return false;
     } else {
       parent.appendChild(badgeEl);
+      return true;
     }
   }
   function removeBadge(container, slotKey) {
-    if (!container) return;
+    if (!container || isHostHydrating(container)) return;
     const existing = container.querySelector(`[data-bili-ip-slot="${slotKey}"]`);
     if (existing) existing.remove();
   }
@@ -2925,7 +3141,7 @@
       if (!location.hostname.startsWith('space.bilibili.com')) return;
       const settings = getSettings();
       const anchor = findHeaderAnchor();
-      if (!anchor) return;
+      if (!anchor || isHostHydrating(anchor.container)) return;
 
       if (!settings.enableSpace) {
         removeBadge(anchor.container, SLOT_KEY);
@@ -2949,7 +3165,10 @@
       // Re-check anchor & current mid after async wait
       if (getSpaceMid() !== mid) return;
       const curAnchor = findHeaderAnchor();
-      if (!curAnchor) return;
+      if (!curAnchor || isHostHydrating(curAnchor.container)) {
+        lastKey = '';
+        return;
+      }
 
       if (res.status === 'ok' && res.location) {
         const badge = createIpBadge({
@@ -3410,6 +3629,7 @@
 
     async function hydrateRecCard(card) {
       if (!getSettings().enableVideoDetail) return;
+      if (!card.isConnected || isHostHydrating(card)) return;
       const link = card.querySelector('a[href*="/video/BV"]');
       const bvid = extractBvid(link?.getAttribute('href') || '');
       if (!bvid) return;
@@ -3419,6 +3639,7 @@
         loc = await fetchVideoPublishIp({ bvid });
       }
       if (!loc) return;
+      if (!card.isConnected || isHostHydrating(card)) return;
       const infoEl = card.querySelector('.info');
       if (!infoEl) return;
       const badge = createIpBadge({
@@ -3435,7 +3656,7 @@
 
     async function refreshVideoPublishIp() {
       const metaList = document.querySelector('.video-info-detail-list');
-      if (!metaList) return;
+      if (!metaList || isHostHydrating(metaList)) return;
       const settings = getSettings();
       if (!settings.enableVideoDetail) {
         removeBadge(metaList, VID_PUB_SLOT);
@@ -3461,7 +3682,10 @@
       if (!curVid || (curVid.bvid || String(curVid.aid)) !== vidKey) return;
 
       const curMeta = document.querySelector('.video-info-detail-list');
-      if (!curMeta) return;
+      if (!curMeta || isHostHydrating(curMeta)) {
+        lastVidKey = '';
+        return;
+      }
       const pubdateEl = curMeta.querySelector('.pubdate-ip, .pubdate');
       const badge = createIpBadge({
         kind: 'publish',
@@ -3478,7 +3702,7 @@
     async function refreshUpHomeIp() {
       const settings = getSettings();
       const upTop = document.querySelector('.up-detail-top, .up-info__detail .up-detail-top');
-      if (!upTop) return;
+      if (!upTop || isHostHydrating(upTop)) return;
 
       if (!settings.enableVideoDetail) {
         removeBadge(upTop, UP_HOME_SLOT);
@@ -3498,7 +3722,10 @@
 
       const res = await fetchHomeIp(mid);
       const curTop = document.querySelector('.up-detail-top, .up-info__detail .up-detail-top');
-      if (!curTop) return;
+      if (!curTop || isHostHydrating(curTop)) {
+        lastUpKey = '';
+        return;
+      }
 
       if (res.status === 'ok' && res.location) {
         const badge = createIpBadge({
@@ -3521,6 +3748,7 @@
       // Also handle multi-member collab UP cards if present
       const memberCards = document.querySelectorAll('.membersinfo-upcard');
       for (const mc of memberCards) {
+        if (!mc.isConnected || isHostHydrating(mc)) continue;
         const a = mc.querySelector('a[href*="space.bilibili.com/"]');
         const mmid = extractMidFromUrl(a?.getAttribute('href') || '');
         if (!mmid || mc.dataset.biliIpDone === `${mmid}|${settings.accessKey ? 1 : 0}`) continue;
@@ -3547,6 +3775,7 @@
       if (!getSettings().enableVideoDetail) return;
       const cards = document.querySelectorAll('.video-page-card-small');
       for (const card of cards) {
+        if (!card.isConnected || isHostHydrating(card)) continue;
         const link = card.querySelector('a[href*="/video/BV"]');
         const bvid = extractBvid(link?.getAttribute('href') || '');
         if (!bvid) continue;
@@ -3677,6 +3906,7 @@
     async function hydrateDynamicItem(itemEl) {
       const settings = getSettings();
       if (!settings.enableDynamic) return;
+      if (!itemEl.isConnected || isHostHydrating(itemEl)) return;
       const { dynId, mid, bvid, pubLocationText } = findDynMetadata(itemEl);
 
       // A. Publish IP (video pub_location OR dynamic pub_location_text / ptime_location_text)
@@ -3741,7 +3971,7 @@
       if (!settings.enableDynamic) return;
 
       const authEl = document.querySelector('.opus-module-author');
-      if (!authEl) return;
+      if (!authEl || isHostHydrating(authEl)) return;
 
       let meta = passiveStore.dynamics.get(opusId);
       let mid = meta?.mid || '';
@@ -3833,6 +4063,7 @@
       if (!getSettings().enableDynamic) return;
       const items = document.querySelectorAll('.bili-dyn-item');
       for (const item of items) {
+        if (!item.isConnected || isHostHydrating(item)) continue;
         const sig = `${item.querySelector('.bili-dyn-title__text')?.textContent?.trim() || ''}|${
           item.querySelector('.bili-dyn-time')?.textContent?.trim() || ''
         }|${getSettings().accessKey ? 1 : 0}`;
@@ -3883,7 +4114,7 @@
       if (!loc) {
         loc = await fetchVideoPublishIp({ bvid });
       }
-      if (!loc || !cardEl.isConnected) return;
+      if (!loc || !cardEl.isConnected || isHostHydrating(cardEl)) return;
       // Verify card wasn't recycled to a different bvid
       const curLink = cardEl.querySelector('a[href*="/video/BV"]');
       const curBvid = extractBvid(curLink?.getAttribute('href') || '');
@@ -3946,6 +4177,7 @@
 
       const cards = document.querySelectorAll(CARD_SELECTOR);
       for (const card of cards) {
+        if (!card.isConnected || isHostHydrating(card)) continue;
         // Skip skeleton placeholders
         if (
           card.classList.contains('bili-video-card') &&
@@ -3992,18 +4224,23 @@
   // --- src/main.js ---
   /**
    * Userscript entry point.
-   * - Installs fetch/XHR passive interceptor immediately at `document-start`.
-   * - Initializes global styles, Tampermonkey menu commands, SPA route listeners,
-   *   MutationObserver scheduler, and all page/component modules.
+   * - Installs fetch/XHR passive interceptor immediately at `document-start` (zero DOM mutation).
+   * - Waits via `createHydrationGate` until `load`, Vue SSR hydration, and settle window complete
+   *   before bootstrapping styles, DOM observers, and IP badge injection.
    */
 
   // 1. Hook network at document-start before page scripts make initial API calls
   installInterceptor();
 
+  const docRef = typeof document !== 'undefined' ? document : null;
+  const hydrationGate = createHydrationGate({ win: pageWindow, doc: docRef });
+
   let modules = [];
   let refreshScheduled = false;
+  let domBootstrapped = false;
 
   function refreshAll() {
+    if (!domBootstrapped || isDocumentHydrating(pageWindow, docRef)) return;
     for (const mod of modules) {
       try {
         mod.refresh();
@@ -4013,16 +4250,17 @@
     }
   }
 
-  function scheduleRefresh() {
-    if (refreshScheduled) return;
+  function scheduleRefresh(delay = 150) {
+    if (!domBootstrapped || refreshScheduled) return;
     refreshScheduled = true;
     setTimeout(() => {
       refreshScheduled = false;
       refreshAll();
-    }, 150);
+    }, delay);
   }
 
   function openSettings() {
+    injectGlobalStyle();
     openSettingsModal({
       onChanged: () => {
         refreshAll();
@@ -4031,24 +4269,43 @@
   }
 
   function installSpaRouteHooks() {
+    let lastHrefKey = `${location.pathname}${location.search}`;
+
+    const onRouteMaybeChanged = () => {
+      try {
+        const nextKey = `${location.pathname}${location.search}`;
+        if (nextKey === lastHrefKey) return;
+        lastHrefKey = nextKey;
+        if (!domBootstrapped) return;
+        hydrationGate.resetSettle();
+        scheduleRefresh(250);
+        setTimeout(() => scheduleRefresh(150), 800);
+      } catch {
+        // never let script errors propagate into host router
+      }
+    };
+
     const wrapHistory = (method) => {
       const orig = pageWindow.history && pageWindow.history[method];
       if (typeof orig !== 'function') return;
       pageWindow.history[method] = function patchedHistory() {
         const res = orig.apply(this, arguments);
-        setTimeout(refreshAll, 250);
+        onRouteMaybeChanged();
         return res;
       };
     };
     wrapHistory('pushState');
     wrapHistory('replaceState');
-    pageWindow.addEventListener('popstate', () => setTimeout(refreshAll, 250));
+    pageWindow.addEventListener('popstate', onRouteMaybeChanged);
     if (typeof window !== 'undefined' && 'onurlchange' in window) {
-      window.addEventListener('urlchange', () => setTimeout(refreshAll, 250));
+      window.addEventListener('urlchange', onRouteMaybeChanged);
     }
   }
 
   function bootstrapDom() {
+    if (domBootstrapped) return;
+    domBootstrapped = true;
+
     injectGlobalStyle();
 
     const ctx = { openSettings };
@@ -4061,15 +4318,7 @@
       initVideoCardsModule(ctx),
     ];
 
-    gmRegisterMenu('打开 Bilibili IP 设置 / 扫码授权', openSettings);
     installSpaRouteHooks();
-
-    // Expose minimal debug/test hook for E2E verification
-    try {
-      pageWindow.__BILI_IP_OPEN_SETTINGS__ = openSettings;
-    } catch {
-      // ignore read-only window
-    }
 
     const rootTarget = document.body || document.documentElement;
     if (rootTarget) {
@@ -4078,13 +4327,16 @@
     }
 
     refreshAll();
+    setTimeout(() => scheduleRefresh(150), 800);
   }
 
-  if (typeof document !== 'undefined') {
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', bootstrapDom, { once: true });
-    } else {
-      bootstrapDom();
+  if (docRef) {
+    gmRegisterMenu('打开 Bilibili IP 设置 / 扫码授权', openSettings);
+    try {
+      pageWindow.__BILI_IP_OPEN_SETTINGS__ = openSettings;
+    } catch {
+      // ignore read-only window
     }
+    hydrationGate.whenReady(bootstrapDom);
   }
 })();

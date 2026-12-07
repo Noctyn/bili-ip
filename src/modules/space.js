@@ -4,6 +4,7 @@
  */
 import { fetchHomeIp } from '../core/api.js';
 import { getSettings } from '../core/gm.js';
+import { isHostHydrating } from '../core/hydration.js';
 import { createIpBadge, removeBadge, upsertBadge } from '../ui/badge.js';
 
 const SLOT_KEY = 'space-home-ip';
@@ -34,7 +35,7 @@ export function initSpaceModule({ openSettings }) {
     if (!location.hostname.startsWith('space.bilibili.com')) return;
     const settings = getSettings();
     const anchor = findHeaderAnchor();
-    if (!anchor) return;
+    if (!anchor || isHostHydrating(anchor.container)) return;
 
     if (!settings.enableSpace) {
       removeBadge(anchor.container, SLOT_KEY);
@@ -58,7 +59,10 @@ export function initSpaceModule({ openSettings }) {
     // Re-check anchor & current mid after async wait
     if (getSpaceMid() !== mid) return;
     const curAnchor = findHeaderAnchor();
-    if (!curAnchor) return;
+    if (!curAnchor || isHostHydrating(curAnchor.container)) {
+      lastKey = '';
+      return;
+    }
 
     if (res.status === 'ok' && res.location) {
       const badge = createIpBadge({

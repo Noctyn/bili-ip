@@ -1,10 +1,11 @@
 /**
  * Userscript entry point.
- * - Installs fetch/XHR passive interceptor immediately at `document-start`.
- * - Initializes global styles, Tampermonkey menu commands, SPA route listeners,
- *   MutationObserver scheduler, and all page/component modules.
+ * - Installs fetch/XHR passive interceptor immediately at `document-start` (zero DOM mutation).
+ * - Waits via `createHydrationGate` until `load`, Vue SSR hydration, and settle window complete
+ *   before bootstrapping styles, DOM observers, and IP badge injection.
  */
 import { gmRegisterMenu, pageWindow } from './core/gm.js';
+import { createHydrationGate, isDocumentHydrating } from './core/hydration.js';
 import { installInterceptor } from './core/interceptor.js';
 import { injectGlobalStyle } from './ui/styles.js';
 import { openSettingsModal } from './ui/settingsModal.js';
@@ -18,10 +19,15 @@ import { initVideoCardsModule } from './modules/videoCards.js';
 // 1. Hook network at document-start before page scripts make initial API calls
 installInterceptor();
 
+const docRef = typeof document !== 'undefined' ? document : null;
+const hydrationGate = createHydrationGate({ win: pageWindow, doc: docRef });
+
 let modules = [];
 let refreshScheduled = false;
+let domBootstrapped = false;
 
 function refreshAll() {
+  if (!domBootstrapped || isDocumentHydrating(pageWindow, docRef)) return;
   for (const mod of modules) {
     try {
       mod.refresh();
@@ -31,16 +37,17 @@ function refreshAll() {
   }
 }
 
-function scheduleRefresh() {
-  if (refreshScheduled) return;
+function scheduleRefresh(delay = 150) {
+  if (!domBootstrapped || refreshScheduled) return;
   refreshScheduled = true;
   setTimeout(() => {
     refreshScheduled = false;
     refreshAll();
-  }, 150);
+  }, delay);
 }
 
 function openSettings() {
+  injectGlobalStyle();
   openSettingsModal({
     onChanged: () => {
       refreshAll();
@@ -49,24 +56,43 @@ function openSettings() {
 }
 
 function installSpaRouteHooks() {
+  let lastHrefKey = `${location.pathname}${location.search}`;
+
+  const onRouteMaybeChanged = () => {
+    try {
+      const nextKey = `${location.pathname}${location.search}`;
+      if (nextKey === lastHrefKey) return;
+      lastHrefKey = nextKey;
+      if (!domBootstrapped) return;
+      hydrationGate.resetSettle();
+      scheduleRefresh(250);
+      setTimeout(() => scheduleRefresh(150), 800);
+    } catch {
+      // never let script errors propagate into host router
+    }
+  };
+
   const wrapHistory = (method) => {
     const orig = pageWindow.history && pageWindow.history[method];
     if (typeof orig !== 'function') return;
     pageWindow.history[method] = function patchedHistory() {
       const res = orig.apply(this, arguments);
-      setTimeout(refreshAll, 250);
+      onRouteMaybeChanged();
       return res;
     };
   };
   wrapHistory('pushState');
   wrapHistory('replaceState');
-  pageWindow.addEventListener('popstate', () => setTimeout(refreshAll, 250));
+  pageWindow.addEventListener('popstate', onRouteMaybeChanged);
   if (typeof window !== 'undefined' && 'onurlchange' in window) {
-    window.addEventListener('urlchange', () => setTimeout(refreshAll, 250));
+    window.addEventListener('urlchange', onRouteMaybeChanged);
   }
 }
 
 function bootstrapDom() {
+  if (domBootstrapped) return;
+  domBootstrapped = true;
+
   injectGlobalStyle();
 
   const ctx = { openSettings };
@@ -79,15 +105,7 @@ function bootstrapDom() {
     initVideoCardsModule(ctx),
   ];
 
-  gmRegisterMenu('打开 Bilibili IP 设置 / 扫码授权', openSettings);
   installSpaRouteHooks();
-
-  // Expose minimal debug/test hook for E2E verification
-  try {
-    pageWindow.__BILI_IP_OPEN_SETTINGS__ = openSettings;
-  } catch {
-    // ignore read-only window
-  }
 
   const rootTarget = document.body || document.documentElement;
   if (rootTarget) {
@@ -96,12 +114,15 @@ function bootstrapDom() {
   }
 
   refreshAll();
+  setTimeout(() => scheduleRefresh(150), 800);
 }
 
-if (typeof document !== 'undefined') {
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', bootstrapDom, { once: true });
-  } else {
-    bootstrapDom();
+if (docRef) {
+  gmRegisterMenu('打开 Bilibili IP 设置 / 扫码授权', openSettings);
+  try {
+    pageWindow.__BILI_IP_OPEN_SETTINGS__ = openSettings;
+  } catch {
+    // ignore read-only window
   }
+  hydrationGate.whenReady(bootstrapDom);
 }

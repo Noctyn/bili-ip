@@ -15,6 +15,11 @@ import {
 import { TtlCache, RequestQueue } from '../src/core/cache.js';
 import { parseSpaceTagLocation } from '../src/core/api.js';
 import { passiveStore } from '../src/core/interceptor.js';
+import {
+  isHostHydrating,
+  isDocumentHydrating,
+  createHydrationGate,
+} from '../src/core/hydration.js';
 
 test('md5 & appSign match bilibili-API-collect/docs/misc/sign/APP.md exact vector', () => {
   assert.equal(md5('hello'), '5d41402abc4b2a76b9719d911017c592');
@@ -178,4 +183,158 @@ test('passiveStore ingests comments, sub-replies, related videos, and dynamics',
   const dyn = passiveStore.dynamics.get('1279022435917627496');
   assert.equal(dyn?.bvid, 'BV1bLkWzBEx3');
   assert.equal(dyn?.mid, '946974');
+});
+
+function createMockSsrDom({ ssrAttr = false, insertScripts = null, readyState = 'loading' } = {}) {
+  const attrs = new Map();
+  if (ssrAttr) attrs.set('data-server-rendered', 'true');
+
+  const app = {
+    id: 'app',
+    parentNode: null,
+    firstElementChild: null,
+    getAttribute(name) {
+      return attrs.has(name) ? attrs.get(name) : null;
+    },
+    setAttribute(name, val) {
+      attrs.set(name, String(val));
+    },
+    removeAttribute(name) {
+      attrs.delete(name);
+    },
+  };
+
+  const child = {
+    parentNode: app,
+    getAttribute() {
+      return null;
+    },
+  };
+  app.firstElementChild = child;
+
+  const doc = {
+    readyState,
+    getElementById(id) {
+      return id === 'app' ? app : null;
+    },
+    querySelector(sel) {
+      if (sel === '[data-server-rendered]' && attrs.has('data-server-rendered')) {
+        return app;
+      }
+      return null;
+    },
+  };
+
+  const win = {
+    __INITIAL_STATE__: insertScripts ? { insertScripts } : undefined,
+  };
+
+  return { win, doc, app, child };
+}
+
+test('hydration: data-server-rendered blocks host and document until removed', () => {
+  const { win, doc, app, child } = createMockSsrDom({ ssrAttr: true });
+  assert.equal(isHostHydrating(child, win, doc), true);
+  assert.equal(isDocumentHydrating(win, doc), true);
+
+  app.removeAttribute('data-server-rendered');
+  assert.equal(isHostHydrating(child, win, doc), false);
+  assert.equal(isDocumentHydrating(win, doc), false);
+});
+
+test('hydration: traverses ShadowRoot host boundaries to detect data-server-rendered ancestor', () => {
+  const { win, doc, app, child } = createMockSsrDom({ ssrAttr: true });
+  const shadowHost = { parentNode: child };
+  const shadowRoot = { parentNode: null, host: shadowHost };
+  const shadowChild = { parentNode: shadowRoot };
+
+  assert.equal(isHostHydrating(shadowChild, win, doc), true);
+  app.removeAttribute('data-server-rendered');
+  assert.equal(isHostHydrating(shadowChild, win, doc), false);
+});
+
+test('hydration: deferred __INITIAL_STATE__.insertScripts blocks until Vue 2 or Vue 3 mounts', () => {
+  const { win, doc, app, child } = createMockSsrDom({
+    ssrAttr: false,
+    insertScripts: ['//s1.hdslb.com/bfs/static/jinkela/video/video.mock.js'],
+  });
+
+  assert.equal(isHostHydrating(child, win, doc), true);
+  assert.equal(isDocumentHydrating(win, doc), true);
+
+  app.__vue__ = { _isVue: true };
+  assert.equal(isHostHydrating(child, win, doc), false);
+  assert.equal(isDocumentHydrating(win, doc), false);
+
+  delete app.__vue__;
+  assert.equal(isHostHydrating(child, win, doc), true);
+
+  app.__vue_app__ = { _instance: {} };
+  assert.equal(isHostHydrating(child, win, doc), false);
+});
+
+test('hydration gate: never bypassed by timeout while SSR active, and requires fresh settleMs post-hydration', () => {
+  let clock = 1000;
+  const { win, doc, app, child } = createMockSsrDom({
+    ssrAttr: true,
+    insertScripts: ['//s1.hdslb.com/bfs/static/jinkela/video/video.mock.js'],
+    readyState: 'interactive',
+  });
+
+  const gate = createHydrationGate({
+    win,
+    doc,
+    postLoadWaitMs: 400,
+    settleMs: 600,
+    loadFallbackMs: 8000,
+    now: () => clock,
+  });
+
+  // Before load & before hydration
+  assert.equal(gate.canInject(child), false);
+
+  // Page load completes at t=2000, but video.*.js hasn't hydrated yet
+  gate.markLoaded(2000);
+  clock = 15000; // far past postLoadWaitMs, loadFallbackMs, and settleMs
+  assert.equal(gate.canInject(child), false, 'SSR marker must never be bypassed by timeouts');
+
+  // Hydration finishes at t=15000: remove attribute + mount Vue
+  app.removeAttribute('data-server-rendered');
+  app.__vue__ = { _isVue: true };
+
+  // First check after hydration starts fresh settle window and returns false
+  assert.equal(gate.canInject(child), false, 'First check after hydration starts settle timer');
+  clock = 15599;
+  assert.equal(gate.canInject(child), false, 'Still within settleMs window');
+  clock = 15600;
+  assert.equal(gate.canInject(child), true, 'Allowed once settleMs elapses');
+});
+
+test('hydration gate: non-SSR complete page starts settle timer on first check and allows after settleMs', () => {
+  let clock = 5000;
+  const { win, doc, app, child } = createMockSsrDom({
+    ssrAttr: false,
+    insertScripts: null,
+    readyState: 'complete',
+  });
+  // Even without #app or SSR markers
+  const nonSsrDoc = {
+    ...doc,
+    getElementById: () => null,
+    querySelector: () => null,
+  };
+  void app;
+
+  const gate = createHydrationGate({
+    win,
+    doc: nonSsrDoc,
+    settleMs: 600,
+    now: () => clock,
+  });
+
+  assert.equal(gate.canInject(child), false, 'Starts settle window on first check');
+  clock = 5599;
+  assert.equal(gate.canInject(child), false);
+  clock = 5600;
+  assert.equal(gate.canInject(child), true);
 });

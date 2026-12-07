@@ -3,6 +3,7 @@ import json
 import os
 import re
 import sys
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -92,6 +93,38 @@ def make_http_handler(mock_state):
     return handle_request
 
 
+def assert_navbar_intact(page, label):
+    """Assert top navbar (#biliMainHeader or .bili-header) is visible and rendered."""
+    page.wait_for_function(
+        """() => {
+            const h = document.getElementById('biliMainHeader') || document.querySelector('.bili-header');
+            return !!h && h.getBoundingClientRect().height >= 56 && h.innerText.trim().length >= 15;
+        }""",
+        timeout=10000,
+    )
+    info = page.evaluate("""() => {
+        const h = document.getElementById('biliMainHeader') || document.querySelector('.bili-header');
+        if (!h) return { exists: false };
+        const rect = h.getBoundingClientRect();
+        const bar = h.querySelector('.bili-header__bar');
+        return {
+            exists: true,
+            height: rect.height,
+            textLen: h.innerText.trim().length,
+            textSample: h.innerText.trim().replace(/\\s+/g, ' ').slice(0, 80),
+            hasBar: !!bar,
+            barChildCount: bar ? bar.childElementCount : 0,
+        };
+    }""")
+    print(f'  [{label}] Navbar check:', info)
+    assert info.get('exists'), f'[{label}] #biliMainHeader missing: {info}'
+    assert info.get('height', 0) >= 56, f'[{label}] #biliMainHeader height collapsed: {info}'
+    assert info.get('textLen', 0) >= 15, f'[{label}] #biliMainHeader rendered blank: {info}'
+    assert info.get('hasBar') and info.get('barChildCount', 0) > 0, (
+        f'[{label}] .bili-header__bar empty or missing: {info}'
+    )
+
+
 def run_e2e():
     cookies = load_cookies()
     userscript_code = SCRIPT_PATH.read_text(encoding='utf-8')
@@ -154,7 +187,17 @@ def run_e2e():
         # ==========================================================
         print('[1] Testing Video Page (BV1bLkWzBEx3)...')
         page.goto('https://www.bilibili.com/video/BV1bLkWzBEx3', wait_until='domcontentloaded', timeout=30000)
-        page.wait_for_timeout(4000)
+        page.wait_for_function(
+            """() => {
+                const pub = document.querySelector('.video-info-detail-list [data-bili-ip-kind="publish"]');
+                const up = document.querySelector('.up-detail-top [data-bili-ip-kind]');
+                const rec = document.querySelector('.video-page-card-small [data-bili-ip-kind="publish"]');
+                return !!(pub && up && rec);
+            }""",
+            timeout=15000,
+        )
+        page.wait_for_timeout(800)
+        assert_navbar_intact(page, 'Video normal load')
 
         vid_meta_badges = page.evaluate("""() => {
             const meta = document.querySelector('.video-info-detail-list');
@@ -170,6 +213,83 @@ def run_e2e():
         assert len(vid_meta_badges['upAuthBadges']) >= 1, 'Expected UP auth/home badge'
         assert len(vid_meta_badges['recPubBadges']) >= 1, 'Expected sidebar related video Publish IP badges'
         page.screenshot(path=str(ARTIFACTS_DIR / '01_video_header_and_rec.png'))
+
+        # ==========================================================
+        # 1b. DELAYED BUNDLE SSR REGRESSION (BV1a7CwzDEzr, 3500ms delay)
+        # ==========================================================
+        print('[1b] Testing Delayed-3500ms Video Bundle SSR Regression (BV1a7CwzDEzr)...')
+        delayed_page = ctx.new_page()
+        delayed_errors = []
+        delayed_urls = []
+        delayed_page.on('pageerror', lambda err: delayed_errors.append(str(err)))
+        delayed_page.add_init_script("""
+        (() => {
+          const state = { sawSsrApp: false, maxBadgesWhileSsr: 0, checks: 0 };
+          const writeState = () => {
+            if (document.documentElement) {
+              document.documentElement.dataset.biliIpPreCheck = JSON.stringify(state);
+            }
+          };
+          const iv = setInterval(() => {
+            const app = document.getElementById('app');
+            if (!app) return;
+            state.checks++;
+            if (app.getAttribute('data-server-rendered') !== null) {
+              state.sawSsrApp = true;
+              const cnt = app.querySelectorAll('[data-bili-ip-kind]').length;
+              if (cnt > state.maxBadgesWhileSsr) {
+                state.maxBadgesWhileSsr = cnt;
+              }
+              writeState();
+            } else {
+              writeState();
+              clearInterval(iv);
+            }
+          }, 40);
+        })();
+        """)
+
+        def delay_video_bundle(route):
+            url = route.request.url
+            if ('.js' in url) and ('/jinkela/video/' in url or '/video.' in url):
+                delayed_urls.append(url)
+                time.sleep(3.5)
+            route.continue_()
+
+        delayed_page.route('**/*.js*', delay_video_bundle)
+        delayed_page.goto('https://www.bilibili.com/video/BV1a7CwzDEzr/', wait_until='domcontentloaded', timeout=30000)
+        delayed_page.wait_for_function(
+            """() => {
+                const pub = document.querySelector('.video-info-detail-list [data-bili-ip-kind="publish"]');
+                const up = document.querySelector('.up-detail-top [data-bili-ip-kind]');
+                return !!(pub && up);
+            }""",
+            timeout=20000,
+        )
+        delayed_page.wait_for_timeout(1000)
+        assert_navbar_intact(delayed_page, 'Video delayed-3500ms bundle (BV1a7CwzDEzr)')
+
+        pre_check = delayed_page.evaluate("""() => {
+            let pre = null;
+            try {
+                const raw = document.documentElement?.dataset?.biliIpPreCheck;
+                if (raw) pre = JSON.parse(raw);
+            } catch {}
+            return {
+                pre,
+                pub: [...document.querySelectorAll('.video-info-detail-list [data-bili-ip-kind="publish"]')].map(e => e.textContent.trim()),
+                up: [...document.querySelectorAll('.up-detail-top [data-bili-ip-kind]')].map(e => e.textContent.trim()),
+            };
+        }""")
+        print('  Delayed bundle stats:', {'delayedCount': len(delayed_urls), **pre_check})
+        assert len(delayed_urls) >= 1, f'Expected to intercept at least 1 video bundle JS, got {delayed_urls}'
+        assert pre_check['pre'] and pre_check['pre']['maxBadgesWhileSsr'] == 0, (
+            f'Badges mutated #app while data-server-rendered was still active: {pre_check}'
+        )
+        assert len(pre_check['pub']) >= 1 and len(pre_check['up']) >= 1, f'Missing badges after delayed hydration: {pre_check}'
+        assert len(delayed_errors) == 0, f'Delayed bundle page runtime errors: {delayed_errors}'
+        delayed_page.screenshot(path=str(ARTIFACTS_DIR / '01b_video_delayed_bundle.png'))
+        delayed_page.close()
 
         # Scroll to comments & expand/check sub-replies
         for y in [600, 1100, 1600, 2100]:
@@ -245,7 +365,12 @@ def run_e2e():
         # ==========================================================
         print('[2] Testing Space Page (946974) + QR Modal...')
         page.goto('https://space.bilibili.com/946974', wait_until='domcontentloaded', timeout=30000)
-        page.wait_for_timeout(3500)
+        page.wait_for_function(
+            "() => !!document.querySelector('.upinfo-detail [data-bili-ip-kind]')",
+            timeout=12000,
+        )
+        page.wait_for_timeout(500)
+        assert_navbar_intact(page, 'Space page')
 
         space_unauth = page.evaluate("""() => {
             const b = document.querySelector('.upinfo-detail [data-bili-ip-kind]');
@@ -385,7 +510,12 @@ def run_e2e():
         # ==========================================================
         print('[6] Testing Home Page (www.bilibili.com)...')
         page.goto('https://www.bilibili.com/', wait_until='domcontentloaded', timeout=30000)
-        page.wait_for_timeout(4500)
+        page.wait_for_function(
+            "() => document.querySelectorAll('.bili-video-card [data-bili-ip-kind=\"publish\"]').length >= 3",
+            timeout=12000,
+        )
+        page.wait_for_timeout(500)
+        assert_navbar_intact(page, 'Home page')
         home_cards = page.evaluate("""() => {
             const badges = [...document.querySelectorAll('.bili-video-card [data-bili-ip-kind="publish"]')].map(e => e.textContent.trim());
             return { count: badges.length, sample: badges.slice(0, 6) };

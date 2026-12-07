@@ -6,6 +6,7 @@
  */
 import { fetchHomeIp, fetchVideoPublishIp } from '../core/api.js';
 import { getSettings, pageWindow } from '../core/gm.js';
+import { isHostHydrating } from '../core/hydration.js';
 import { passiveStore } from '../core/interceptor.js';
 import { extractBvid, extractMidFromUrl } from '../core/location.js';
 import { createIpBadge, removeBadge, upsertBadge } from '../ui/badge.js';
@@ -44,6 +45,7 @@ export function initVideoModule({ openSettings }) {
 
   async function hydrateRecCard(card) {
     if (!getSettings().enableVideoDetail) return;
+    if (!card.isConnected || isHostHydrating(card)) return;
     const link = card.querySelector('a[href*="/video/BV"]');
     const bvid = extractBvid(link?.getAttribute('href') || '');
     if (!bvid) return;
@@ -53,6 +55,7 @@ export function initVideoModule({ openSettings }) {
       loc = await fetchVideoPublishIp({ bvid });
     }
     if (!loc) return;
+    if (!card.isConnected || isHostHydrating(card)) return;
     const infoEl = card.querySelector('.info');
     if (!infoEl) return;
     const badge = createIpBadge({
@@ -69,7 +72,7 @@ export function initVideoModule({ openSettings }) {
 
   async function refreshVideoPublishIp() {
     const metaList = document.querySelector('.video-info-detail-list');
-    if (!metaList) return;
+    if (!metaList || isHostHydrating(metaList)) return;
     const settings = getSettings();
     if (!settings.enableVideoDetail) {
       removeBadge(metaList, VID_PUB_SLOT);
@@ -95,7 +98,10 @@ export function initVideoModule({ openSettings }) {
     if (!curVid || (curVid.bvid || String(curVid.aid)) !== vidKey) return;
 
     const curMeta = document.querySelector('.video-info-detail-list');
-    if (!curMeta) return;
+    if (!curMeta || isHostHydrating(curMeta)) {
+      lastVidKey = '';
+      return;
+    }
     const pubdateEl = curMeta.querySelector('.pubdate-ip, .pubdate');
     const badge = createIpBadge({
       kind: 'publish',
@@ -112,7 +118,7 @@ export function initVideoModule({ openSettings }) {
   async function refreshUpHomeIp() {
     const settings = getSettings();
     const upTop = document.querySelector('.up-detail-top, .up-info__detail .up-detail-top');
-    if (!upTop) return;
+    if (!upTop || isHostHydrating(upTop)) return;
 
     if (!settings.enableVideoDetail) {
       removeBadge(upTop, UP_HOME_SLOT);
@@ -132,7 +138,10 @@ export function initVideoModule({ openSettings }) {
 
     const res = await fetchHomeIp(mid);
     const curTop = document.querySelector('.up-detail-top, .up-info__detail .up-detail-top');
-    if (!curTop) return;
+    if (!curTop || isHostHydrating(curTop)) {
+      lastUpKey = '';
+      return;
+    }
 
     if (res.status === 'ok' && res.location) {
       const badge = createIpBadge({
@@ -155,6 +164,7 @@ export function initVideoModule({ openSettings }) {
     // Also handle multi-member collab UP cards if present
     const memberCards = document.querySelectorAll('.membersinfo-upcard');
     for (const mc of memberCards) {
+      if (!mc.isConnected || isHostHydrating(mc)) continue;
       const a = mc.querySelector('a[href*="space.bilibili.com/"]');
       const mmid = extractMidFromUrl(a?.getAttribute('href') || '');
       if (!mmid || mc.dataset.biliIpDone === `${mmid}|${settings.accessKey ? 1 : 0}`) continue;
@@ -181,6 +191,7 @@ export function initVideoModule({ openSettings }) {
     if (!getSettings().enableVideoDetail) return;
     const cards = document.querySelectorAll('.video-page-card-small');
     for (const card of cards) {
+      if (!card.isConnected || isHostHydrating(card)) continue;
       const link = card.querySelector('a[href*="/video/BV"]');
       const bvid = extractBvid(link?.getAttribute('href') || '');
       if (!bvid) continue;

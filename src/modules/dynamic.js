@@ -12,6 +12,7 @@ import {
   fetchVideoPublishIp,
 } from '../core/api.js';
 import { getSettings } from '../core/gm.js';
+import { isHostHydrating } from '../core/hydration.js';
 import { passiveStore } from '../core/interceptor.js';
 import { extractBvid, extractMidFromUrl } from '../core/location.js';
 import { createIpBadge, upsertBadge } from '../ui/badge.js';
@@ -94,6 +95,7 @@ export function initDynamicModule({ openSettings }) {
   async function hydrateDynamicItem(itemEl) {
     const settings = getSettings();
     if (!settings.enableDynamic) return;
+    if (!itemEl.isConnected || isHostHydrating(itemEl)) return;
     const { dynId, mid, bvid, pubLocationText } = findDynMetadata(itemEl);
 
     // A. Publish IP (video pub_location OR dynamic pub_location_text / ptime_location_text)
@@ -158,7 +160,7 @@ export function initDynamicModule({ openSettings }) {
     if (!settings.enableDynamic) return;
 
     const authEl = document.querySelector('.opus-module-author');
-    if (!authEl) return;
+    if (!authEl || isHostHydrating(authEl)) return;
 
     let meta = passiveStore.dynamics.get(opusId);
     let mid = meta?.mid || '';
@@ -250,6 +252,7 @@ export function initDynamicModule({ openSettings }) {
     if (!getSettings().enableDynamic) return;
     const items = document.querySelectorAll('.bili-dyn-item');
     for (const item of items) {
+      if (!item.isConnected || isHostHydrating(item)) continue;
       const sig = `${item.querySelector('.bili-dyn-title__text')?.textContent?.trim() || ''}|${
         item.querySelector('.bili-dyn-time')?.textContent?.trim() || ''
       }|${getSettings().accessKey ? 1 : 0}`;

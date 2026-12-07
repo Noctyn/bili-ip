@@ -5,6 +5,7 @@
  */
 import { fetchVideoPublishIp } from '../core/api.js';
 import { getSettings } from '../core/gm.js';
+import { isHostHydrating } from '../core/hydration.js';
 import { passiveStore } from '../core/interceptor.js';
 import { extractBvid } from '../core/location.js';
 import { createIpBadge, upsertBadge } from '../ui/badge.js';
@@ -27,7 +28,7 @@ export function initVideoCardsModule() {
     if (!loc) {
       loc = await fetchVideoPublishIp({ bvid });
     }
-    if (!loc || !cardEl.isConnected) return;
+    if (!loc || !cardEl.isConnected || isHostHydrating(cardEl)) return;
     // Verify card wasn't recycled to a different bvid
     const curLink = cardEl.querySelector('a[href*="/video/BV"]');
     const curBvid = extractBvid(curLink?.getAttribute('href') || '');
@@ -90,6 +91,7 @@ export function initVideoCardsModule() {
 
     const cards = document.querySelectorAll(CARD_SELECTOR);
     for (const card of cards) {
+      if (!card.isConnected || isHostHydrating(card)) continue;
       // Skip skeleton placeholders
       if (
         card.classList.contains('bili-video-card') &&

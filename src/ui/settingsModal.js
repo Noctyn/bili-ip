@@ -579,7 +579,7 @@ export function openSettingsModal(opts = {}) {
     if (opts.onChanged) opts.onChanged();
   });
   const ver = document.createElement('span');
-  ver.textContent = 'bili-ip v1.1.0';
+  ver.textContent = 'bili-ip v1.1.1';
   footer.append(cacheBtn, ver);
   panel.appendChild(footer);
 
