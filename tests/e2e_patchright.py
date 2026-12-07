@@ -247,6 +247,33 @@ def run_e2e():
         assert len(vid_meta_badges['recBadges']) == 0, f'Expected 0 sidebar rec badges (App parity), got {vid_meta_badges}'
         page.screenshot(path=str(ARTIFACTS_DIR / '01_video_header_and_rec.png'))
 
+        # Hover video UP avatar to verify .user-card-m-exp hover card (unauth state)
+        up_box = page.evaluate("""() => {
+            const el = document.querySelector('.up-info-container .up-avatar, .up-detail-top .up-name, .up-avatar');
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+        }""")
+        assert up_box is not None, 'Could not find video UP avatar/name to hover'
+        page.mouse.move(up_box['x'], up_box['y'])
+        page.wait_for_function(
+            "() => !!document.querySelector('.user-card-m-exp.card-loaded [data-bili-ip-kind=\"auth\"]')",
+            timeout=10000,
+        )
+        up_hover_unauth = page.evaluate("""() => {
+            const card = document.querySelector('.user-card-m-exp.card-loaded');
+            const b = card?.querySelector('[data-bili-ip-kind]');
+            const inUser = !!card?.querySelector('.user [data-bili-ip-kind]');
+            const nextCls = b?.nextElementSibling?.className || '';
+            return b ? { kind: b.getAttribute('data-bili-ip-kind'), text: b.textContent.trim(), inUser, nextCls } : null;
+        }""")
+        print('  Video UP hover card (unauth):', up_hover_unauth)
+        assert up_hover_unauth and up_hover_unauth['kind'] == 'auth' and up_hover_unauth['text'] == 'IP属地：点击扫码授权' and not up_hover_unauth['inUser'], (
+            f'Expected auth row inside .user-card-m-exp .info above .btn-box, got {up_hover_unauth}'
+        )
+        page.mouse.move(10, 10)
+        page.wait_for_timeout(400)
+
         # ==========================================================
         # 1b. DELAYED BUNDLE SSR REGRESSION (BV1a7CwzDEzr, 3500ms delay)
         # ==========================================================
@@ -567,6 +594,41 @@ def run_e2e():
         print('  Home cards:', home_cards)
         assert home_cards['cardCount'] >= 6 and home_cards['badgeCount'] == 0, f'Expected 0 Home video card badges (App parity), got {home_cards}'
         page.screenshot(path=str(ARTIFACTS_DIR / '08_home_cards.png'))
+
+        # ==========================================================
+        # 7. VIDEO UP HOVER CARD (Authenticated mocked Home IP)
+        # ==========================================================
+        print('[7] Testing Video UP Hover Card Authenticated (BV1bLkWzBEx3)...')
+        page.goto('https://www.bilibili.com/video/BV1bLkWzBEx3', wait_until='domcontentloaded', timeout=30000)
+        page.wait_for_function(
+            "() => !!document.querySelector('.video-info-detail-list [data-bili-ip-kind=\"publish\"]') && !!document.querySelector('.up-avatar')",
+            timeout=15000,
+        )
+        page.wait_for_timeout(800)
+        up_auth_box = page.evaluate("""() => {
+            const el = document.querySelector('.up-avatar');
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+        }""")
+        assert up_auth_box is not None
+        page.mouse.move(up_auth_box['x'], up_auth_box['y'])
+        page.wait_for_function(
+            "() => !!document.querySelector('.user-card-m-exp.card-loaded [data-bili-ip-kind=\"home\"]')",
+            timeout=10000,
+        )
+        up_hover_auth = page.evaluate("""() => {
+            const card = document.querySelector('.user-card-m-exp.card-loaded');
+            const b = card?.querySelector('[data-bili-ip-kind="home"]');
+            const inUser = !!card?.querySelector('.user [data-bili-ip-kind]');
+            const nextCls = b?.nextElementSibling?.className || '';
+            return b ? { kind: b.getAttribute('data-bili-ip-kind'), text: b.textContent.trim(), inUser, nextCls } : null;
+        }""")
+        print('  Video UP hover card (auth):', up_hover_auth)
+        assert up_hover_auth and up_hover_auth['text'] == 'IP属地：浙江' and not up_hover_auth['inUser'] and 'btn-box' in up_hover_auth['nextCls'], (
+            f'Expected authenticated IP属地：浙江 above .btn-box on video UP hover card, got {up_hover_auth}'
+        )
+        page.screenshot(path=str(ARTIFACTS_DIR / '01c_video_up_hover_card.png'))
 
         print('Page runtime errors:', page_errors)
         assert len(page_errors) == 0, f'Unexpected page errors: {page_errors}'

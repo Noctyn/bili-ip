@@ -3,12 +3,14 @@
  * Supports:
  * 1. `<bili-user-profile>` Web Component (comments / new UI) with open Shadow DOM
  * 2. `.bili-user-profile` / `.bili-user-profile-view` (t.bilibili.com / dynamic / legacy)
+ * 3. `.user-card-m-exp` / `.user-card-m` (video page UP hover card)
  *
  * Injects a dedicated metadata row (`surface: 'card-row'`) inside the card body
  * rather than crowding the username/VIP header line.
  */
 import { fetchHomeIp } from '../core/api.js';
 import { getSettings } from '../core/gm.js';
+import { isHostHydrating } from '../core/hydration.js';
 import { passiveStore } from '../core/interceptor.js';
 import { extractMidFromUrl } from '../core/location.js';
 import { createIpBadge, removeBadge, upsertBadge } from '../ui/badge.js';
@@ -18,7 +20,28 @@ const HOVER_SLOT = 'hover-home-ip';
 const observedShadows = new WeakSet();
 
 export function initHoverCardModule({ openSettings }) {
+  function buildCardBadge(res) {
+    if (res.status === 'ok' && res.location) {
+      return createIpBadge({
+        kind: 'home',
+        location: res.location,
+        surface: 'card-row',
+        tooltip: `IP属地：${res.location}`,
+      });
+    }
+    if (res.status === 'no_auth' || res.status === 'auth_invalid') {
+      return createIpBadge({
+        kind: 'auth',
+        surface: 'card-row',
+        tooltip: '查看个人 IP 属地需要扫码授权 access_key，点击配置',
+        onClick: openSettings,
+      });
+    }
+    return null;
+  }
+
   async function updateShadowProfileCard(el) {
+    if (isHostHydrating(el)) return;
     const sr = el.shadowRoot;
     if (!sr) return;
     if (!observedShadows.has(sr)) {
@@ -48,6 +71,10 @@ export function initHoverCardModule({ openSettings }) {
     el.dataset.biliIpKey = reqKey;
 
     const res = await fetchHomeIp(mid);
+    if (!el.isConnected || isHostHydrating(el)) {
+      delete el.dataset.biliIpKey;
+      return;
+    }
     const curLink = sr.querySelector('a#avatar[href*="space.bilibili.com/"], a[href*="space.bilibili.com/"]');
     const curMid = extractMidFromUrl(curLink?.getAttribute('href') || '') || mid;
     if (curMid !== mid) return;
@@ -55,40 +82,25 @@ export function initHoverCardModule({ openSettings }) {
     const curContent = sr.querySelector('#content');
     if (!curContent) return;
 
-    if (res.status === 'ok' && res.location) {
-      const badge = createIpBadge({
-        kind: 'home',
-        location: res.location,
-        surface: 'card-row',
-        tooltip: `IP属地：${res.location}`,
-      });
-      upsertBadge(curContent, HOVER_SLOT, badge);
-    } else if (res.status === 'no_auth' || res.status === 'auth_invalid') {
-      const badge = createIpBadge({
-        kind: 'auth',
-        surface: 'card-row',
-        tooltip: '查看个人 IP 属地需要扫码授权 access_key，点击配置',
-        onClick: openSettings,
-      });
+    const badge = buildCardBadge(res);
+    if (badge) {
       upsertBadge(curContent, HOVER_SLOT, badge);
     } else {
       removeBadge(sr, HOVER_SLOT);
     }
   }
 
-  async function updateClassicProfileCard(cardEl) {
-    const settings = getSettings();
-    const infoEl = cardEl.querySelector('.bili-user-profile-view__info');
-    if (!infoEl) return;
+  async function updateLightDomProfileCard(cardEl, { infoSelector, linkSelector, footerSelector }) {
+    const infoEl = cardEl.querySelector(infoSelector);
+    if (!infoEl || isHostHydrating(infoEl)) return;
 
+    const settings = getSettings();
     if (!settings.enableHoverCard) {
       removeBadge(cardEl, HOVER_SLOT);
       return;
     }
 
-    const link = cardEl.querySelector(
-      '.bili-user-profile-view__info__uname[href*="space.bilibili.com/"], .bili-user-profile-view__avatar[href*="space.bilibili.com/"], a[href*="space.bilibili.com/"]'
-    );
+    const link = cardEl.querySelector(linkSelector);
     const mid = extractMidFromUrl(link?.getAttribute('href') || '');
     if (!mid) return;
 
@@ -99,38 +111,27 @@ export function initHoverCardModule({ openSettings }) {
     cardEl.dataset.biliIpKey = reqKey;
 
     const res = await fetchHomeIp(mid);
-    const curLink = cardEl.querySelector('a[href*="space.bilibili.com/"]');
+    if (!cardEl.isConnected) {
+      delete cardEl.dataset.biliIpKey;
+      return;
+    }
+    const curLink = cardEl.querySelector(linkSelector) || cardEl.querySelector('a[href*="space.bilibili.com/"]');
     const curMid = extractMidFromUrl(curLink?.getAttribute('href') || '') || mid;
     if (curMid !== mid) return;
 
-    const curInfo = cardEl.querySelector('.bili-user-profile-view__info');
-    if (!curInfo) return;
-    const footerEl = curInfo.querySelector('.bili-user-profile-view__info__footer');
+    const curInfo = cardEl.querySelector(infoSelector);
+    if (!curInfo || isHostHydrating(curInfo)) {
+      delete cardEl.dataset.biliIpKey;
+      return;
+    }
+    const footerEl = curInfo.querySelector(footerSelector);
 
-    if (res.status === 'ok' && res.location) {
-      const badge = createIpBadge({
-        kind: 'home',
-        location: res.location,
-        surface: 'card-row',
-        tooltip: `IP属地：${res.location}`,
-      });
-      if (footerEl) {
-        upsertBadge(footerEl, HOVER_SLOT, badge, { mode: 'before' });
-      } else {
-        upsertBadge(curInfo, HOVER_SLOT, badge);
-      }
-    } else if (res.status === 'no_auth' || res.status === 'auth_invalid') {
-      const badge = createIpBadge({
-        kind: 'auth',
-        surface: 'card-row',
-        tooltip: '查看个人 IP 属地需要扫码授权 access_key，点击配置',
-        onClick: openSettings,
-      });
-      if (footerEl) {
-        upsertBadge(footerEl, HOVER_SLOT, badge, { mode: 'before' });
-      } else {
-        upsertBadge(curInfo, HOVER_SLOT, badge);
-      }
+    const badge = buildCardBadge(res);
+    if (badge) {
+      const ok = footerEl
+        ? upsertBadge(footerEl, HOVER_SLOT, badge, { mode: 'before' })
+        : upsertBadge(curInfo, HOVER_SLOT, badge);
+      if (!ok) delete cardEl.dataset.biliIpKey;
     } else {
       removeBadge(cardEl, HOVER_SLOT);
     }
@@ -146,7 +147,22 @@ export function initHoverCardModule({ openSettings }) {
 
     const classicCards = document.querySelectorAll('.bili-user-profile');
     for (const el of classicCards) {
-      updateClassicProfileCard(el);
+      updateLightDomProfileCard(el, {
+        infoSelector: '.bili-user-profile-view__info',
+        linkSelector:
+          '.bili-user-profile-view__info__uname[href*="space.bilibili.com/"], .bili-user-profile-view__avatar[href*="space.bilibili.com/"], a[href*="space.bilibili.com/"]',
+        footerSelector: '.bili-user-profile-view__info__footer',
+      });
+    }
+
+    const videoUpCards = document.querySelectorAll('.user-card-m-exp, .user-card-m');
+    for (const el of videoUpCards) {
+      updateLightDomProfileCard(el, {
+        infoSelector: '.user-info-wrapper .info, .info',
+        linkSelector:
+          '.user a.name[href*="space.bilibili.com/"], a.face[href*="space.bilibili.com/"], a[href*="space.bilibili.com/"]',
+        footerSelector: '.btn-box',
+      });
     }
   }
 
