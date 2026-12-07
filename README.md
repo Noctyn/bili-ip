@@ -14,7 +14,7 @@
 | --- | --- | --- | --- | --- |
 | **个人主页** (`space.bilibili.com/<uid>`) | 主页头部状态栏 | 主页 IP | `app.bilibili.com/x/v2/space` (`space_tag` / `space_tag_bottom`) | **是** |
 | **用户名片悬浮卡** (`bili-user-profile` / `.user-card-m-exp`) | 名片卡信息行 | 主页 IP | `app.bilibili.com/x/v2/space` | **是** |
-| **顶栏个人头像卡片** (`.avatar-panel-popover`) | 昵称/等级下方居中信息行 | 主页 IP | `app.bilibili.com/x/v2/space` | **是** |
+| **顶栏个人头像卡片** (`.avatar-panel-popover`) | 硬币/B币信息行右侧 | 主页 IP | `app.bilibili.com/x/v2/space` | **是** |
 | **视频详情页** (`www.bilibili.com/video/*`) | 视频播放数/时间元数据栏 | 视频发布 IP | `view/detail`、`app.bilibili.com/x/v2/view` (`pub_location`) | **否** |
 | **评论区 & 楼中楼** | 评论时间后方 | 评论发布 IP | 拦截 `/x/v2/reply/*` (`reply_control.location`) | **否**（跟随网页登录态） |
 | **动态页 & 专栏** (`t.bilibili.com`、`*/dynamic`、`/opus/*`) | 发布时间后方 | 动态/图文发布 IP | 视频动态取 `pub_location`；图文取 `pub_location_text` / `dyn/space` / gRPC `DynDetail` | 视频动态**否**；纯图文需授权 |

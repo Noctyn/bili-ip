@@ -15,7 +15,7 @@ const iconDataUri = `data:image/svg+xml;base64,${Buffer.from(iconSvgCompact, 'ut
 const METADATA = `// ==UserScript==
 // @name         Bilibili IP 属地显示
 // @namespace    https://github.com/Noctyn/bili-ip
-// @version      1.3.0
+// @version      1.3.1
 // @description  参照哔哩哔哩 App 展示方式，为网页版个人主页、用户名片、视频详情、评论区及动态/专栏显示原生风格 IP 属地
 // @author       Noctyn
 // @license      MIT

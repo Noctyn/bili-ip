@@ -167,13 +167,17 @@ export function initHoverCardModule({ openSettings }) {
 
     const badge = buildCardBadge(res, 'popover-row');
     if (badge) {
-      const countsEl = pop.querySelector('.counts-item');
       const coinsEl = pop.querySelector('.coins-item');
+      const countsEl = pop.querySelector('.counts-item');
       let ok = false;
-      if (countsEl) {
+      if (coinsEl) {
+        const links = coinsEl.querySelectorAll('a');
+        const lastLink = links.length ? links[links.length - 1] : null;
+        ok = lastLink
+          ? upsertBadge(lastLink, HOVER_SLOT, badge, { mode: 'after' })
+          : upsertBadge(coinsEl, HOVER_SLOT, badge);
+      } else if (countsEl) {
         ok = upsertBadge(countsEl, HOVER_SLOT, badge, { mode: 'before' });
-      } else if (coinsEl) {
-        ok = upsertBadge(coinsEl, HOVER_SLOT, badge, { mode: 'after' });
       } else {
         ok = upsertBadge(pop, HOVER_SLOT, badge);
       }

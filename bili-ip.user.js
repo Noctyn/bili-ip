@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Bilibili IP 属地显示
 // @namespace    https://github.com/Noctyn/bili-ip
-// @version      1.3.0
+// @version      1.3.1
 // @description  参照哔哩哔哩 App 展示方式，为网页版个人主页、用户名片、视频详情、评论区及动态/专栏显示原生风格 IP 属地
 // @author       Noctyn
 // @license      MIT
@@ -995,27 +995,40 @@
     color: #00aeec;
   }
 
-  /* Navbar self avatar hover popover row */
+  /* Navbar self avatar hover popover inline coins-row item */
+  .avatar-panel-popover .coins-item {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
   .bili-ip-badge--popover-row {
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    justify-content: center;
-    width: 100%;
-    margin: 2px 0 8px 0;
+    margin: 0 0 0 10px;
     padding: 0;
     background: transparent;
     border: none;
     font-size: 12px;
-    line-height: 17px;
+    line-height: 16px;
     font-weight: 400;
+    white-space: nowrap;
+  }
+
+  .bili-ip-popover__label {
     color: var(--text3, #9499a0);
+    margin-right: 4px;
+  }
+
+  .bili-ip-popover__val {
+    color: var(--text1, #18191c);
   }
 
   .bili-ip-badge--popover-row.bili-ip-badge--auth {
     cursor: pointer;
   }
 
-  .bili-ip-badge--popover-row.bili-ip-badge--auth:hover {
+  .bili-ip-badge--popover-row.bili-ip-badge--auth:hover .bili-ip-popover__label,
+  .bili-ip-badge--popover-row.bili-ip-badge--auth:hover .bili-ip-popover__val {
     color: #00aeec;
   }
 
@@ -1033,6 +1046,20 @@
     color: var(--text3, #757a81);
   }
 
+  html.night-mode .bili-ip-popover__label,
+  html[data-theme="dark"] .bili-ip-popover__label,
+  html.bili_dark .bili-ip-popover__label,
+  :host([dark]) .bili-ip-popover__label {
+    color: var(--text3, #757a81);
+  }
+
+  html.night-mode .bili-ip-popover__val,
+  html[data-theme="dark"] .bili-ip-popover__val,
+  html.bili_dark .bili-ip-popover__val,
+  :host([dark]) .bili-ip-popover__val {
+    color: var(--text1, #e7e9eb);
+  }
+
   html.night-mode .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
   html[data-theme="dark"] .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
   html.bili_dark .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
@@ -1043,6 +1070,12 @@
   @media (prefers-color-scheme: dark) {
     .bili-ip-badge:not(.bili-ip-badge--banner) {
       color: var(--text3, #757a81);
+    }
+    .bili-ip-popover__label {
+      color: var(--text3, #757a81);
+    }
+    .bili-ip-popover__val {
+      color: var(--text1, #e7e9eb);
     }
     .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover {
       color: #36b9ec;
@@ -2801,7 +2834,7 @@
       if (opts.onChanged) opts.onChanged();
     });
     const ver = document.createElement('span');
-    ver.textContent = 'bili-ip v1.3.0';
+    ver.textContent = 'bili-ip v1.3.1';
     footer.append(cacheBtn, ver);
     panel.appendChild(footer);
 
@@ -2840,14 +2873,25 @@
     el.className = classes.join(' ');
     el.setAttribute('data-bili-ip-kind', kind);
 
-    if (kind === 'home' || kind === 'publish') {
+    if (surface === 'popover-row') {
+      const lbl = document.createElement('span');
+      lbl.className = 'bili-ip-popover__label';
+      lbl.textContent = 'IP属地:';
+      const val = document.createElement('span');
+      val.className = 'bili-ip-popover__val';
+      if (kind === 'home' || kind === 'publish') {
+        val.textContent = location;
+        el.title = tooltip || `IP属地：${location}`;
+      } else {
+        val.textContent = '需授权';
+        el.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
+      }
+      el.append(lbl, val);
+    } else if (kind === 'home' || kind === 'publish') {
       el.textContent = `IP属地：${location}`;
       el.title = tooltip || `IP属地：${location}`;
     } else {
-      el.textContent =
-        surface === 'card-row' || surface === 'popover-row'
-          ? 'IP属地：点击扫码授权'
-          : 'IP属地 · 需授权';
+      el.textContent = surface === 'card-row' ? 'IP属地：点击扫码授权' : 'IP属地 · 需授权';
       el.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
     }
 
@@ -3200,13 +3244,17 @@
 
       const badge = buildCardBadge(res, 'popover-row');
       if (badge) {
-        const countsEl = pop.querySelector('.counts-item');
         const coinsEl = pop.querySelector('.coins-item');
+        const countsEl = pop.querySelector('.counts-item');
         let ok = false;
-        if (countsEl) {
+        if (coinsEl) {
+          const links = coinsEl.querySelectorAll('a');
+          const lastLink = links.length ? links[links.length - 1] : null;
+          ok = lastLink
+            ? upsertBadge(lastLink, HOVER_SLOT, badge, { mode: 'after' })
+            : upsertBadge(coinsEl, HOVER_SLOT, badge);
+        } else if (countsEl) {
           ok = upsertBadge(countsEl, HOVER_SLOT, badge, { mode: 'before' });
-        } else if (coinsEl) {
-          ok = upsertBadge(coinsEl, HOVER_SLOT, badge, { mode: 'after' });
         } else {
           ok = upsertBadge(pop, HOVER_SLOT, badge);
         }

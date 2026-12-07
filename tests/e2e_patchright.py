@@ -656,13 +656,21 @@ def run_e2e():
         page.wait_for_timeout(350)
         nav_popover_info = page.evaluate("""() => {
             const pop = document.querySelector('.avatar-panel-popover');
-            const b = pop?.querySelector('[data-bili-ip-kind="home"]');
-            const nextCls = b?.nextElementSibling?.className || '';
-            return b ? { kind: b.getAttribute('data-bili-ip-kind'), text: b.textContent.trim(), nextCls } : null;
+            const coins = pop?.querySelector('.coins-item');
+            const b = coins?.querySelector('[data-bili-ip-kind="home"]');
+            const coinLink = coins?.querySelector('a:last-of-type');
+            const br = b?.getBoundingClientRect();
+            const cr = coinLink?.getBoundingClientRect();
+            return b ? {
+                kind: b.getAttribute('data-bili-ip-kind'),
+                text: b.textContent.trim(),
+                inCoinsRow: true,
+                alignedY: !!(br && cr && Math.abs(br.top - cr.top) <= 4),
+            } : null;
         }""")
         print('  Navbar avatar popover:', nav_popover_info)
-        assert nav_popover_info and nav_popover_info['text'].startswith('IP属地：') and 'counts-item' in nav_popover_info['nextCls'], (
-            f'Expected IP属地 before .counts-item inside .avatar-panel-popover, got {nav_popover_info}'
+        assert nav_popover_info and nav_popover_info['inCoinsRow'] and nav_popover_info['text'].startswith('IP属地:') and nav_popover_info['alignedY'], (
+            f'Expected inline IP属地 aligned with coins row inside .avatar-panel-popover, got {nav_popover_info}'
         )
         page.screenshot(path=str(ARTIFACTS_DIR / '08b_navbar_avatar_popover.png'))
         page.mouse.move(10, 10)

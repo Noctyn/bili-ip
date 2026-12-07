@@ -31,14 +31,25 @@ export function createIpBadge({
   el.className = classes.join(' ');
   el.setAttribute('data-bili-ip-kind', kind);
 
-  if (kind === 'home' || kind === 'publish') {
+  if (surface === 'popover-row') {
+    const lbl = document.createElement('span');
+    lbl.className = 'bili-ip-popover__label';
+    lbl.textContent = 'IP属地:';
+    const val = document.createElement('span');
+    val.className = 'bili-ip-popover__val';
+    if (kind === 'home' || kind === 'publish') {
+      val.textContent = location;
+      el.title = tooltip || `IP属地：${location}`;
+    } else {
+      val.textContent = '需授权';
+      el.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
+    }
+    el.append(lbl, val);
+  } else if (kind === 'home' || kind === 'publish') {
     el.textContent = `IP属地：${location}`;
     el.title = tooltip || `IP属地：${location}`;
   } else {
-    el.textContent =
-      surface === 'card-row' || surface === 'popover-row'
-        ? 'IP属地：点击扫码授权'
-        : 'IP属地 · 需授权';
+    el.textContent = surface === 'card-row' ? 'IP属地：点击扫码授权' : 'IP属地 · 需授权';
     el.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
   }
 

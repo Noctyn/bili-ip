@@ -91,27 +91,40 @@ export const BILI_IP_BADGE_CSS = `
   color: #00aeec;
 }
 
-/* Navbar self avatar hover popover row */
+/* Navbar self avatar hover popover inline coins-row item */
+.avatar-panel-popover .coins-item {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
 .bili-ip-badge--popover-row {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: center;
-  width: 100%;
-  margin: 2px 0 8px 0;
+  margin: 0 0 0 10px;
   padding: 0;
   background: transparent;
   border: none;
   font-size: 12px;
-  line-height: 17px;
+  line-height: 16px;
   font-weight: 400;
+  white-space: nowrap;
+}
+
+.bili-ip-popover__label {
   color: var(--text3, #9499a0);
+  margin-right: 4px;
+}
+
+.bili-ip-popover__val {
+  color: var(--text1, #18191c);
 }
 
 .bili-ip-badge--popover-row.bili-ip-badge--auth {
   cursor: pointer;
 }
 
-.bili-ip-badge--popover-row.bili-ip-badge--auth:hover {
+.bili-ip-badge--popover-row.bili-ip-badge--auth:hover .bili-ip-popover__label,
+.bili-ip-badge--popover-row.bili-ip-badge--auth:hover .bili-ip-popover__val {
   color: #00aeec;
 }
 
@@ -129,6 +142,20 @@ html.bili_dark .bili-ip-badge:not(.bili-ip-badge--banner),
   color: var(--text3, #757a81);
 }
 
+html.night-mode .bili-ip-popover__label,
+html[data-theme="dark"] .bili-ip-popover__label,
+html.bili_dark .bili-ip-popover__label,
+:host([dark]) .bili-ip-popover__label {
+  color: var(--text3, #757a81);
+}
+
+html.night-mode .bili-ip-popover__val,
+html[data-theme="dark"] .bili-ip-popover__val,
+html.bili_dark .bili-ip-popover__val,
+:host([dark]) .bili-ip-popover__val {
+  color: var(--text1, #e7e9eb);
+}
+
 html.night-mode .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
 html[data-theme="dark"] .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
 html.bili_dark .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
@@ -139,6 +166,12 @@ html.bili_dark .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
 @media (prefers-color-scheme: dark) {
   .bili-ip-badge:not(.bili-ip-badge--banner) {
     color: var(--text3, #757a81);
+  }
+  .bili-ip-popover__label {
+    color: var(--text3, #757a81);
+  }
+  .bili-ip-popover__val {
+    color: var(--text1, #e7e9eb);
   }
   .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover {
     color: #36b9ec;
