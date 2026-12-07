@@ -93,6 +93,17 @@ const MODAL_CSS = `
   padding-bottom: 10px;
   border-bottom: 1px solid var(--line);
 }
+.title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.title-icon {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  border-radius: 5px;
+}
 .title {
   font-size: 15px;
   font-weight: 600;
@@ -315,14 +326,36 @@ export function openSettingsModal(opts = {}) {
   // Header
   const header = document.createElement('div');
   header.className = 'header';
+  const titleWrap = document.createElement('div');
+  titleWrap.className = 'title-wrap';
+  const svgNs = 'http://www.w3.org/2000/svg';
+  const brandIcon = document.createElementNS(svgNs, 'svg');
+  brandIcon.setAttribute('viewBox', '0 0 128 128');
+  brandIcon.setAttribute('class', 'title-icon');
+  brandIcon.setAttribute('aria-hidden', 'true');
+  const iconParts = [
+    ['rect', { width: '128', height: '128', rx: '28', fill: '#00AEEC' }],
+    ['path', { d: 'M43 21 L55 34 M85 21 L73 34', stroke: '#FFFFFF', 'stroke-width': '8', 'stroke-linecap': 'round' }],
+    ['path', { d: 'M64 31 C44.5 31 29 46.5 29 66 C29 88.8 55.6 106.8 61.5 110.4 C63.0 111.3 65.0 111.3 66.5 110.4 C72.4 106.8 99 88.8 99 66 C99 46.5 83.5 31 64 31 Z', fill: '#FFFFFF' }],
+    ['rect', { x: '42', y: '47', width: '44', height: '31', rx: '8', fill: '#0095D9' }],
+    ['rect', { x: '51', y: '56', width: '6.5', height: '12', rx: '3.25', fill: '#FFFFFF' }],
+    ['rect', { x: '70.5', y: '56', width: '6.5', height: '12', rx: '3.25', fill: '#FFFFFF' }],
+    ['circle', { cx: '64', cy: '72', r: '2.6', fill: '#FB7299' }],
+  ];
+  for (const [tag, attrs] of iconParts) {
+    const node = document.createElementNS(svgNs, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    brandIcon.appendChild(node);
+  }
   const title = document.createElement('h3');
   title.className = 'title';
   title.textContent = 'Bilibili IP 属地显示设置';
+  titleWrap.append(brandIcon, title);
   const closeBtn = document.createElement('button');
   closeBtn.className = 'close-btn';
   closeBtn.textContent = '×';
   closeBtn.addEventListener('click', closeSettingsModal);
-  header.append(title, closeBtn);
+  header.append(titleWrap, closeBtn);
   panel.appendChild(header);
 
   // Auth section
@@ -509,7 +542,7 @@ export function openSettingsModal(opts = {}) {
     if (opts.onChanged) opts.onChanged();
   });
   const ver = document.createElement('span');
-  ver.textContent = 'bili-ip v1.2.2';
+  ver.textContent = 'bili-ip v1.3.0';
   footer.append(cacheBtn, ver);
   panel.appendChild(footer);
 

@@ -6,14 +6,24 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, '..');
 const srcDir = path.join(rootDir, 'src');
 const entryFile = path.join(srcDir, 'main.js');
+const iconFile = path.join(rootDir, 'assets', 'icon.svg');
 const outFile = path.join(rootDir, 'bili-ip.user.js');
+
+const iconSvgCompact = fs.readFileSync(iconFile, 'utf8').replace(/\s+/g, ' ').replace(/>\s+</g, '><').trim();
+const iconDataUri = `data:image/svg+xml;base64,${Buffer.from(iconSvgCompact, 'utf8').toString('base64')}`;
 
 const METADATA = `// ==UserScript==
 // @name         Bilibili IP 属地显示
-// @namespace    https://github.com/bili-ip/bili-ip
-// @version      1.2.2
+// @namespace    https://github.com/Noctyn/bili-ip
+// @version      1.3.0
 // @description  参照哔哩哔哩 App 展示方式，为网页版个人主页、用户名片、视频详情、评论区及动态/专栏显示原生风格 IP 属地
-// @author       bili-ip
+// @author       Noctyn
+// @license      MIT
+// @icon         ${iconDataUri}
+// @homepageURL  https://github.com/Noctyn/bili-ip
+// @supportURL   https://github.com/Noctyn/bili-ip/issues
+// @updateURL    https://raw.githubusercontent.com/Noctyn/bili-ip/main/bili-ip.user.js
+// @downloadURL  https://raw.githubusercontent.com/Noctyn/bili-ip/main/bili-ip.user.js
 // @match        https://www.bilibili.com/*
 // @match        https://space.bilibili.com/*
 // @match        https://t.bilibili.com/*

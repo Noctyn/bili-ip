@@ -11,7 +11,7 @@ import { ensureShadowStyle } from './styles.js';
  *   kind: 'home' | 'publish' | 'auth',
  *   location?: string,
  *   tooltip?: string,
- *   surface?: 'inline' | 'video-meta' | 'banner' | 'card-row',
+ *   surface?: 'inline' | 'video-meta' | 'banner' | 'card-row' | 'popover-row',
  *   onClick?: (e: MouseEvent) => void,
  * }} opts
  * @returns {HTMLSpanElement}
@@ -35,7 +35,10 @@ export function createIpBadge({
     el.textContent = `IP属地：${location}`;
     el.title = tooltip || `IP属地：${location}`;
   } else {
-    el.textContent = surface === 'card-row' ? 'IP属地：点击扫码授权' : 'IP属地 · 需授权';
+    el.textContent =
+      surface === 'card-row' || surface === 'popover-row'
+        ? 'IP属地：点击扫码授权'
+        : 'IP属地 · 需授权';
     el.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
   }
 
@@ -76,6 +79,7 @@ export function upsertBadge(parent, slotKey, badgeEl, opts = {}) {
     opts.mode === 'after' &&
     !badgeEl.classList.contains('bili-ip-badge--banner') &&
     !badgeEl.classList.contains('bili-ip-badge--card-row') &&
+    !badgeEl.classList.contains('bili-ip-badge--popover-row') &&
     typeof getComputedStyle === 'function'
   ) {
     try {

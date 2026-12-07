@@ -4,6 +4,7 @@
  * 1. `<bili-user-profile>` Web Component (comments / new UI) with open Shadow DOM
  * 2. `.bili-user-profile` / `.bili-user-profile-view` (t.bilibili.com / dynamic / legacy)
  * 3. `.user-card-m-exp` / `.user-card-m` (video page UP hover card)
+ * 4. `.avatar-panel-popover` (top navbar self avatar hover card)
  *
  * Injects a dedicated metadata row (`surface: 'card-row'`) inside the card body
  * rather than crowding the username/VIP header line.
@@ -20,19 +21,19 @@ const HOVER_SLOT = 'hover-home-ip';
 const observedShadows = new WeakSet();
 
 export function initHoverCardModule({ openSettings }) {
-  function buildCardBadge(res) {
+  function buildCardBadge(res, surface = 'card-row') {
     if (res.status === 'ok' && res.location) {
       return createIpBadge({
         kind: 'home',
         location: res.location,
-        surface: 'card-row',
+        surface,
         tooltip: `IP属地：${res.location}`,
       });
     }
     if (res.status === 'no_auth' || res.status === 'auth_invalid') {
       return createIpBadge({
         kind: 'auth',
-        surface: 'card-row',
+        surface,
         tooltip: '查看个人 IP 属地需要扫码授权 access_key，点击配置',
         onClick: openSettings,
       });
@@ -137,6 +138,51 @@ export function initHoverCardModule({ openSettings }) {
     }
   }
 
+  async function updateAvatarPanelPopover(pop) {
+    if (!pop || !pop.isConnected || isHostHydrating(pop)) return;
+
+    const settings = getSettings();
+    if (!settings.enableHoverCard) {
+      removeBadge(pop, HOVER_SLOT);
+      return;
+    }
+
+    const link = pop.querySelector(
+      'a.nickname-item[href*="space.bilibili.com/"], .counts-item a[href*="space.bilibili.com/"], a[href*="space.bilibili.com/"]'
+    );
+    const mid = extractMidFromUrl(link?.getAttribute('href') || '');
+    if (!mid) return;
+
+    const reqKey = `${mid}|${settings.accessKey ? '1' : '0'}`;
+    if (pop.dataset.biliIpKey === reqKey && pop.querySelector(`[data-bili-ip-slot="${HOVER_SLOT}"]`)) {
+      return;
+    }
+    pop.dataset.biliIpKey = reqKey;
+
+    const res = await fetchHomeIp(mid);
+    if (!pop.isConnected || isHostHydrating(pop)) {
+      delete pop.dataset.biliIpKey;
+      return;
+    }
+
+    const badge = buildCardBadge(res, 'popover-row');
+    if (badge) {
+      const countsEl = pop.querySelector('.counts-item');
+      const coinsEl = pop.querySelector('.coins-item');
+      let ok = false;
+      if (countsEl) {
+        ok = upsertBadge(countsEl, HOVER_SLOT, badge, { mode: 'before' });
+      } else if (coinsEl) {
+        ok = upsertBadge(coinsEl, HOVER_SLOT, badge, { mode: 'after' });
+      } else {
+        ok = upsertBadge(pop, HOVER_SLOT, badge);
+      }
+      if (!ok) delete pop.dataset.biliIpKey;
+    } else {
+      removeBadge(pop, HOVER_SLOT);
+    }
+  }
+
   function scan() {
     if (!getSettings().enableHoverCard) return;
 
@@ -163,6 +209,11 @@ export function initHoverCardModule({ openSettings }) {
           '.user a.name[href*="space.bilibili.com/"], a.face[href*="space.bilibili.com/"], a[href*="space.bilibili.com/"]',
         footerSelector: '.btn-box',
       });
+    }
+
+    const avatarPopovers = document.querySelectorAll('.avatar-panel-popover');
+    for (const el of avatarPopovers) {
+      updateAvatarPanelPopover(el);
     }
   }
 

@@ -91,6 +91,30 @@ export const BILI_IP_BADGE_CSS = `
   color: #00aeec;
 }
 
+/* Navbar self avatar hover popover row */
+.bili-ip-badge--popover-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  margin: 2px 0 8px 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  font-size: 12px;
+  line-height: 17px;
+  font-weight: 400;
+  color: var(--text3, #9499a0);
+}
+
+.bili-ip-badge--popover-row.bili-ip-badge--auth {
+  cursor: pointer;
+}
+
+.bili-ip-badge--popover-row.bili-ip-badge--auth:hover {
+  color: #00aeec;
+}
+
 .bili-ip-space-header-slot {
   display: inline-flex;
   align-items: center;

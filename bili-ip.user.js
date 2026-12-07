@@ -1,9 +1,15 @@
 // ==UserScript==
 // @name         Bilibili IP 属地显示
-// @namespace    https://github.com/bili-ip/bili-ip
-// @version      1.2.2
+// @namespace    https://github.com/Noctyn/bili-ip
+// @version      1.3.0
 // @description  参照哔哩哔哩 App 展示方式，为网页版个人主页、用户名片、视频详情、评论区及动态/专栏显示原生风格 IP 属地
-// @author       bili-ip
+// @author       Noctyn
+// @license      MIT
+// @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjggMTI4IiB3aWR0aD0iMTI4IiBoZWlnaHQ9IjEyOCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJiaWxpLWlwLWJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzIzQkRGNSIgLz48c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMwMDhBQzUiIC8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjEyOCIgaGVpZ2h0PSIxMjgiIHJ4PSIyOCIgZmlsbD0idXJsKCNiaWxpLWlwLWJnKSIgLz48cmVjdCB4PSIyIiB5PSIyIiB3aWR0aD0iMTI0IiBoZWlnaHQ9IjEyNCIgcng9IjI2IiBmaWxsPSJub25lIiBzdHJva2U9InJnYmEoMjU1LDI1NSwyNTUsMC4yMikiIHN0cm9rZS13aWR0aD0iMiIgLz48cGF0aCBkPSJNNDMgMjEgTDU1IDM0IE04NSAyMSBMNzMgMzQiIHN0cm9rZT0iI0ZGRkZGRiIgc3Ryb2tlLXdpZHRoPSI3IiBzdHJva2UtbGluZWNhcD0icm91bmQiIC8+PHBhdGggZD0iTTY0IDMxIEM0NC41IDMxIDI5IDQ2LjUgMjkgNjYgQzI5IDg4LjggNTUuNiAxMDYuOCA2MS41IDExMC40IEM2My4wIDExMS4zIDY1LjAgMTExLjMgNjYuNSAxMTAuNCBDNzIuNCAxMDYuOCA5OSA4OC44IDk5IDY2IEM5OSA0Ni41IDgzLjUgMzEgNjQgMzEgWiIgZmlsbD0iI0ZGRkZGRiIgLz48cmVjdCB4PSI0MiIgeT0iNDciIHdpZHRoPSI0NCIgaGVpZ2h0PSIzMSIgcng9IjgiIGZpbGw9IiMwMDk1RDkiIC8+PHJlY3QgeD0iNTEiIHk9IjU2IiB3aWR0aD0iNi41IiBoZWlnaHQ9IjEyIiByeD0iMy4yNSIgZmlsbD0iI0ZGRkZGRiIgLz48cmVjdCB4PSI3MC41IiB5PSI1NiIgd2lkdGg9IjYuNSIgaGVpZ2h0PSIxMiIgcng9IjMuMjUiIGZpbGw9IiNGRkZGRkYiIC8+PGNpcmNsZSBjeD0iNjQiIGN5PSI3MiIgcj0iMi42IiBmaWxsPSIjRkI3Mjk5IiAvPjwvc3ZnPg==
+// @homepageURL  https://github.com/Noctyn/bili-ip
+// @supportURL   https://github.com/Noctyn/bili-ip/issues
+// @updateURL    https://raw.githubusercontent.com/Noctyn/bili-ip/main/bili-ip.user.js
+// @downloadURL  https://raw.githubusercontent.com/Noctyn/bili-ip/main/bili-ip.user.js
 // @match        https://www.bilibili.com/*
 // @match        https://space.bilibili.com/*
 // @match        https://t.bilibili.com/*
@@ -986,6 +992,30 @@
   }
 
   .bili-ip-badge--card-row.bili-ip-badge--auth:hover {
+    color: #00aeec;
+  }
+
+  /* Navbar self avatar hover popover row */
+  .bili-ip-badge--popover-row {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    margin: 2px 0 8px 0;
+    padding: 0;
+    background: transparent;
+    border: none;
+    font-size: 12px;
+    line-height: 17px;
+    font-weight: 400;
+    color: var(--text3, #9499a0);
+  }
+
+  .bili-ip-badge--popover-row.bili-ip-badge--auth {
+    cursor: pointer;
+  }
+
+  .bili-ip-badge--popover-row.bili-ip-badge--auth:hover {
     color: #00aeec;
   }
 
@@ -2323,6 +2353,17 @@
     padding-bottom: 10px;
     border-bottom: 1px solid var(--line);
   }
+  .title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .title-icon {
+    width: 20px;
+    height: 20px;
+    flex-shrink: 0;
+    border-radius: 5px;
+  }
   .title {
     font-size: 15px;
     font-weight: 600;
@@ -2544,14 +2585,36 @@
     // Header
     const header = document.createElement('div');
     header.className = 'header';
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'title-wrap';
+    const svgNs = 'http://www.w3.org/2000/svg';
+    const brandIcon = document.createElementNS(svgNs, 'svg');
+    brandIcon.setAttribute('viewBox', '0 0 128 128');
+    brandIcon.setAttribute('class', 'title-icon');
+    brandIcon.setAttribute('aria-hidden', 'true');
+    const iconParts = [
+      ['rect', { width: '128', height: '128', rx: '28', fill: '#00AEEC' }],
+      ['path', { d: 'M43 21 L55 34 M85 21 L73 34', stroke: '#FFFFFF', 'stroke-width': '8', 'stroke-linecap': 'round' }],
+      ['path', { d: 'M64 31 C44.5 31 29 46.5 29 66 C29 88.8 55.6 106.8 61.5 110.4 C63.0 111.3 65.0 111.3 66.5 110.4 C72.4 106.8 99 88.8 99 66 C99 46.5 83.5 31 64 31 Z', fill: '#FFFFFF' }],
+      ['rect', { x: '42', y: '47', width: '44', height: '31', rx: '8', fill: '#0095D9' }],
+      ['rect', { x: '51', y: '56', width: '6.5', height: '12', rx: '3.25', fill: '#FFFFFF' }],
+      ['rect', { x: '70.5', y: '56', width: '6.5', height: '12', rx: '3.25', fill: '#FFFFFF' }],
+      ['circle', { cx: '64', cy: '72', r: '2.6', fill: '#FB7299' }],
+    ];
+    for (const [tag, attrs] of iconParts) {
+      const node = document.createElementNS(svgNs, tag);
+      for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+      brandIcon.appendChild(node);
+    }
     const title = document.createElement('h3');
     title.className = 'title';
     title.textContent = 'Bilibili IP 属地显示设置';
+    titleWrap.append(brandIcon, title);
     const closeBtn = document.createElement('button');
     closeBtn.className = 'close-btn';
     closeBtn.textContent = '×';
     closeBtn.addEventListener('click', closeSettingsModal);
-    header.append(title, closeBtn);
+    header.append(titleWrap, closeBtn);
     panel.appendChild(header);
 
     // Auth section
@@ -2738,7 +2801,7 @@
       if (opts.onChanged) opts.onChanged();
     });
     const ver = document.createElement('span');
-    ver.textContent = 'bili-ip v1.2.2';
+    ver.textContent = 'bili-ip v1.3.0';
     footer.append(cacheBtn, ver);
     panel.appendChild(footer);
 
@@ -2757,7 +2820,7 @@
    *   kind: 'home' | 'publish' | 'auth',
    *   location?: string,
    *   tooltip?: string,
-   *   surface?: 'inline' | 'video-meta' | 'banner' | 'card-row',
+   *   surface?: 'inline' | 'video-meta' | 'banner' | 'card-row' | 'popover-row',
    *   onClick?: (e: MouseEvent) => void,
    * }} opts
    * @returns {HTMLSpanElement}
@@ -2781,7 +2844,10 @@
       el.textContent = `IP属地：${location}`;
       el.title = tooltip || `IP属地：${location}`;
     } else {
-      el.textContent = surface === 'card-row' ? 'IP属地：点击扫码授权' : 'IP属地 · 需授权';
+      el.textContent =
+        surface === 'card-row' || surface === 'popover-row'
+          ? 'IP属地：点击扫码授权'
+          : 'IP属地 · 需授权';
       el.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
     }
 
@@ -2822,6 +2888,7 @@
       opts.mode === 'after' &&
       !badgeEl.classList.contains('bili-ip-badge--banner') &&
       !badgeEl.classList.contains('bili-ip-badge--card-row') &&
+      !badgeEl.classList.contains('bili-ip-badge--popover-row') &&
       typeof getComputedStyle === 'function'
     ) {
       try {
@@ -2978,6 +3045,7 @@
    * 1. `<bili-user-profile>` Web Component (comments / new UI) with open Shadow DOM
    * 2. `.bili-user-profile` / `.bili-user-profile-view` (t.bilibili.com / dynamic / legacy)
    * 3. `.user-card-m-exp` / `.user-card-m` (video page UP hover card)
+   * 4. `.avatar-panel-popover` (top navbar self avatar hover card)
    *
    * Injects a dedicated metadata row (`surface: 'card-row'`) inside the card body
    * rather than crowding the username/VIP header line.
@@ -2986,19 +3054,19 @@
   const HOVER_SLOT = 'hover-home-ip';
   const observedShadows = new WeakSet();
   function initHoverCardModule({ openSettings }) {
-    function buildCardBadge(res) {
+    function buildCardBadge(res, surface = 'card-row') {
       if (res.status === 'ok' && res.location) {
         return createIpBadge({
           kind: 'home',
           location: res.location,
-          surface: 'card-row',
+          surface,
           tooltip: `IP属地：${res.location}`,
         });
       }
       if (res.status === 'no_auth' || res.status === 'auth_invalid') {
         return createIpBadge({
           kind: 'auth',
-          surface: 'card-row',
+          surface,
           tooltip: '查看个人 IP 属地需要扫码授权 access_key，点击配置',
           onClick: openSettings,
         });
@@ -3103,6 +3171,51 @@
       }
     }
 
+    async function updateAvatarPanelPopover(pop) {
+      if (!pop || !pop.isConnected || isHostHydrating(pop)) return;
+
+      const settings = getSettings();
+      if (!settings.enableHoverCard) {
+        removeBadge(pop, HOVER_SLOT);
+        return;
+      }
+
+      const link = pop.querySelector(
+        'a.nickname-item[href*="space.bilibili.com/"], .counts-item a[href*="space.bilibili.com/"], a[href*="space.bilibili.com/"]'
+      );
+      const mid = extractMidFromUrl(link?.getAttribute('href') || '');
+      if (!mid) return;
+
+      const reqKey = `${mid}|${settings.accessKey ? '1' : '0'}`;
+      if (pop.dataset.biliIpKey === reqKey && pop.querySelector(`[data-bili-ip-slot="${HOVER_SLOT}"]`)) {
+        return;
+      }
+      pop.dataset.biliIpKey = reqKey;
+
+      const res = await fetchHomeIp(mid);
+      if (!pop.isConnected || isHostHydrating(pop)) {
+        delete pop.dataset.biliIpKey;
+        return;
+      }
+
+      const badge = buildCardBadge(res, 'popover-row');
+      if (badge) {
+        const countsEl = pop.querySelector('.counts-item');
+        const coinsEl = pop.querySelector('.coins-item');
+        let ok = false;
+        if (countsEl) {
+          ok = upsertBadge(countsEl, HOVER_SLOT, badge, { mode: 'before' });
+        } else if (coinsEl) {
+          ok = upsertBadge(coinsEl, HOVER_SLOT, badge, { mode: 'after' });
+        } else {
+          ok = upsertBadge(pop, HOVER_SLOT, badge);
+        }
+        if (!ok) delete pop.dataset.biliIpKey;
+      } else {
+        removeBadge(pop, HOVER_SLOT);
+      }
+    }
+
     function scan() {
       if (!getSettings().enableHoverCard) return;
 
@@ -3129,6 +3242,11 @@
             '.user a.name[href*="space.bilibili.com/"], a.face[href*="space.bilibili.com/"], a[href*="space.bilibili.com/"]',
           footerSelector: '.btn-box',
         });
+      }
+
+      const avatarPopovers = document.querySelectorAll('.avatar-panel-popover');
+      for (const el of avatarPopovers) {
+        updateAvatarPanelPopover(el);
       }
     }
 

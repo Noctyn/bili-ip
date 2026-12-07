@@ -635,6 +635,39 @@ def run_e2e():
         assert home_cards['cardCount'] >= 6 and home_cards['badgeCount'] == 0, f'Expected 0 Home video card badges (App parity), got {home_cards}'
         page.screenshot(path=str(ARTIFACTS_DIR / '08_home_cards.png'))
 
+        # Hover navbar self avatar to verify .avatar-panel-popover Home IP
+        nav_avatar_box = page.evaluate("""() => {
+            const el = document.querySelector('.header-avatar-wrap .header-entry-mini, .header-avatar-wrap');
+            if (!el) return null;
+            const r = el.getBoundingClientRect();
+            return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+        }""")
+        assert nav_avatar_box is not None, 'Could not find navbar avatar element'
+        page.mouse.move(nav_avatar_box['x'], nav_avatar_box['y'])
+        page.wait_for_function(
+            """() => {
+                const pop = document.querySelector('.avatar-panel-popover');
+                const b = pop?.querySelector('[data-bili-ip-kind="home"]');
+                const r = pop?.getBoundingClientRect();
+                return !!(b && r && r.height > 100 && getComputedStyle(pop).display !== 'none');
+            }""",
+            timeout=10000,
+        )
+        page.wait_for_timeout(350)
+        nav_popover_info = page.evaluate("""() => {
+            const pop = document.querySelector('.avatar-panel-popover');
+            const b = pop?.querySelector('[data-bili-ip-kind="home"]');
+            const nextCls = b?.nextElementSibling?.className || '';
+            return b ? { kind: b.getAttribute('data-bili-ip-kind'), text: b.textContent.trim(), nextCls } : null;
+        }""")
+        print('  Navbar avatar popover:', nav_popover_info)
+        assert nav_popover_info and nav_popover_info['text'].startswith('IP属地：') and 'counts-item' in nav_popover_info['nextCls'], (
+            f'Expected IP属地 before .counts-item inside .avatar-panel-popover, got {nav_popover_info}'
+        )
+        page.screenshot(path=str(ARTIFACTS_DIR / '08b_navbar_avatar_popover.png'))
+        page.mouse.move(10, 10)
+        page.wait_for_timeout(300)
+
         # ==========================================================
         # 7. VIDEO UP HOVER CARD (Authenticated mocked Home IP)
         # ==========================================================
