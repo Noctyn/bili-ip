@@ -60,14 +60,14 @@ export function initHoverCardModule({ openSettings }) {
         kind: 'home',
         location: res.location,
         surface: 'card-row',
-        tooltip: `主页 IP（账号近期常用属地）：${res.location}`,
+        tooltip: `IP属地：${res.location}`,
       });
       upsertBadge(curContent, HOVER_SLOT, badge);
     } else if (res.status === 'no_auth' || res.status === 'auth_invalid') {
       const badge = createIpBadge({
         kind: 'auth',
         surface: 'card-row',
-        tooltip: '查看主页 IP 需要授权 access_key，点击扫码或配置',
+        tooltip: '查看个人 IP 属地需要扫码授权 access_key，点击配置',
         onClick: openSettings,
       });
       upsertBadge(curContent, HOVER_SLOT, badge);
@@ -112,7 +112,7 @@ export function initHoverCardModule({ openSettings }) {
         kind: 'home',
         location: res.location,
         surface: 'card-row',
-        tooltip: `主页 IP（账号近期常用属地）：${res.location}`,
+        tooltip: `IP属地：${res.location}`,
       });
       if (footerEl) {
         upsertBadge(footerEl, HOVER_SLOT, badge, { mode: 'before' });
@@ -123,7 +123,7 @@ export function initHoverCardModule({ openSettings }) {
       const badge = createIpBadge({
         kind: 'auth',
         surface: 'card-row',
-        tooltip: '查看主页 IP 需要授权 access_key，点击扫码或配置',
+        tooltip: '查看个人 IP 属地需要扫码授权 access_key，点击配置',
         onClick: openSettings,
       });
       if (footerEl) {

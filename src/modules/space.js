@@ -69,7 +69,7 @@ export function initSpaceModule({ openSettings }) {
         kind: 'home',
         location: res.location,
         surface: 'banner',
-        tooltip: `主页 IP（账号近期常用属地）：${res.location}`,
+        tooltip: `IP属地：${res.location}`,
       });
       upsertBadge(curAnchor.container, SLOT_KEY, badge, {
         mode: curAnchor.mode,
@@ -82,7 +82,7 @@ export function initSpaceModule({ openSettings }) {
         tooltip:
           res.status === 'auth_invalid'
             ? 'access_key 已失效或权限不足，点击重新扫码授权'
-            : '查看主页 IP 需要授权 access_key，点击扫码或配置',
+            : '查看个人主页 IP 属地需要扫码授权 access_key，点击配置',
         onClick: openSettings,
       });
       upsertBadge(curAnchor.container, SLOT_KEY, badge, {

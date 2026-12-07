@@ -122,54 +122,6 @@ const MODAL_CSS = `
   color: var(--text2);
   margin: 0 0 8px 0;
 }
-.legend {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 8px 10px;
-  align-items: center;
-  font-size: 12px;
-  color: var(--text2);
-  background: var(--bg-soft);
-  padding: 10px 12px;
-  border-radius: 8px;
-  margin-bottom: 14px;
-}
-.pill-home {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: #008ac5;
-  background: rgba(0, 174, 236, 0.11);
-  border: 1px solid rgba(0, 174, 236, 0.22);
-  padding: 0 6px;
-  line-height: 18px;
-  border-radius: 4px;
-  font-size: 11.5px;
-  font-weight: 500;
-  width: fit-content;
-}
-.backdrop[data-theme="dark"] .pill-home {
-  color: #5bc6f5;
-  background: rgba(0, 174, 236, 0.15);
-  border-color: rgba(0, 174, 236, 0.28);
-}
-.pill-pub {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  color: var(--text2);
-  padding: 0 4px;
-  line-height: 18px;
-  font-size: 12px;
-  width: fit-content;
-}
-.pill-pub-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #e08938;
-  display: inline-block;
-}
 .auth-box {
   border: 1px solid var(--line);
   border-radius: 8px;
@@ -373,32 +325,12 @@ export function openSettingsModal(opts = {}) {
   header.append(title, closeBtn);
   panel.appendChild(header);
 
-  // Legend distinguishing Home IP vs Publish IP
-  const legend = document.createElement('div');
-  legend.className = 'legend';
-  const pHome = document.createElement('span');
-  pHome.className = 'pill-home';
-  pHome.textContent = '主页IP · 地区';
-  const tHome = document.createElement('span');
-  tHome.textContent = '账号近期常用属地（需扫码授权 access_key）';
-  const pPub = document.createElement('span');
-  pPub.className = 'pill-pub';
-  const pubDot = document.createElement('span');
-  pubDot.className = 'pill-pub-dot';
-  const pubText = document.createElement('span');
-  pubText.textContent = '发布IP · 地区';
-  pPub.append(pubDot, pubText);
-  const tPub = document.createElement('span');
-  tPub.textContent = '视频/评论/动态发布时属地（免授权，二者严格区分）';
-  legend.append(pHome, tHome, pPub, tPub);
-  panel.appendChild(legend);
-
   // Auth section
   const authSec = document.createElement('div');
   authSec.className = 'section';
   const authTitle = document.createElement('div');
   authTitle.className = 'section-title';
-  authTitle.textContent = '主页 IP 授权（access_key）';
+  authTitle.textContent = '授权配置（access_key）';
   const authBox = document.createElement('div');
   authBox.className = 'auth-box';
 
@@ -407,8 +339,8 @@ export function openSettingsModal(opts = {}) {
   const updateStatusLine = () => {
     const cur = getSettings();
     statusLine.textContent = cur.accessKey
-      ? `当前状态：已配置 access_key（长度 ${cur.accessKey.length}，仅本地存储）`
-      : '当前状态：未配置（评论、视频发布 IP 仍可直接显示；主页 IP 需要授权）';
+      ? `当前状态：已授权 access_key（长度 ${cur.accessKey.length}，仅本地存储）`
+      : '当前状态：未配置（评论、视频属地可直接显示；个人主页、名片卡及图文动态属地需扫码授权）';
   };
   updateStatusLine();
 
@@ -533,13 +465,11 @@ export function openSettingsModal(opts = {}) {
   togList.className = 'toggle-list';
 
   const toggles = [
-    ['enableSpace', '个人主页头部（主页IP）'],
-    ['enableHoverCard', '用户名片悬浮卡（主页IP）'],
-    ['enableComments', '评论区（发布IP）'],
-    ['enableCommentHomeIp', '评论区附加主页IP'],
-    ['enableVideoDetail', '视频详情页（发布/主页）'],
-    ['enableVideoCards', '视频卡片列表（发布IP）'],
-    ['enableDynamic', '动态页与专栏（发布/主页）'],
+    ['enableSpace', '个人主页'],
+    ['enableHoverCard', '用户名片悬浮卡'],
+    ['enableVideoDetail', '视频详情页'],
+    ['enableComments', '评论区'],
+    ['enableDynamic', '动态与专栏'],
   ];
 
   for (const [key, labelText] of toggles) {
@@ -579,7 +509,7 @@ export function openSettingsModal(opts = {}) {
     if (opts.onChanged) opts.onChanged();
   });
   const ver = document.createElement('span');
-  ver.textContent = 'bili-ip v1.1.1';
+  ver.textContent = 'bili-ip v1.2.0';
   footer.append(cacheBtn, ver);
   panel.appendChild(footer);
 

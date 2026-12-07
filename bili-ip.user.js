@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         Bilibili IP 属地增强显示 (区分主页IP与发布IP)
+// @name         Bilibili IP 属地显示
 // @namespace    https://github.com/bili-ip/bili-ip
-// @version      1.1.1
-// @description  为 B 站网页版主页、悬浮卡片、视频详情/推荐卡片、评论区、动态与专栏显示 IP 属地，并严格区分「主页 IP（账号近期常用属地）」与「发布 IP（内容发布时的属地）」
+// @version      1.2.0
+// @description  参照哔哩哔哩 App 展示方式，为网页版个人主页、用户名片、视频详情、评论区及动态/专栏显示原生风格 IP 属地
 // @author       bili-ip
 // @match        https://www.bilibili.com/*
 // @match        https://space.bilibili.com/*
@@ -178,10 +178,8 @@
     accessKeyAppKey: '783bbb7264451d82',
     enableSpace: true,
     enableHoverCard: true,
-    enableComments: true,
-    enableCommentHomeIp: false,
     enableVideoDetail: true,
-    enableVideoCards: true,
+    enableComments: true,
     enableDynamic: true,
   };
 
@@ -901,120 +899,78 @@
 
   // --- src/ui/styles.js ---
   /**
-   * Native Bilibili-inspired UI styles for Home IP vs Publish IP badges and Shadow DOM injection.
+   * Native Bilibili-aligned plain metadata styles for IP属地 display and Shadow DOM injection.
    */
   const BILI_IP_BADGE_CSS = `
+  /* Default inline metadata (comments, sub-replies, dynamic/opus timestamps) */
   .bili-ip-badge {
     display: inline-flex;
     align-items: center;
-    align-self: flex-start;
     width: fit-content;
-    gap: 4px;
-    padding: 0 6px;
-    margin-left: 6px;
-    border-radius: 4px;
-    font-size: 11.5px;
+    margin-left: 10px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text3, #9499a0);
+    font-size: inherit;
     font-weight: 400;
-    line-height: 17px;
+    line-height: inherit;
     letter-spacing: 0;
-    vertical-align: middle;
+    vertical-align: baseline;
     white-space: nowrap;
     user-select: none;
     flex-shrink: 0;
-    font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
   }
 
-  .bili-ip-badge__icon {
-    width: 11px;
-    height: 11px;
-    flex-shrink: 0;
-    display: inline-block;
-  }
-
-  /* 1. Home IP (账号近期常用属地) - subtle Bilibili blue micro-tag */
-  .bili-ip-badge--home {
-    color: #008ac5;
-    background-color: rgba(0, 174, 236, 0.09);
-    border: 1px solid rgba(0, 174, 236, 0.18);
-    font-weight: 500;
-  }
-
-  .bili-ip-badge--home .bili-ip-badge__icon {
-    color: #00aeec;
-  }
-
-  /* 2. Publish IP (内容发布时的属地) - native borderless inline metadata */
-  .bili-ip-badge--publish {
-    color: var(--text3, #9499a0);
-    background-color: transparent;
-    border: none;
-    padding: 0 3px;
-    font-size: 12px;
+  /* Video detail metadata bar (.video-info-detail-list / .pubdate-ip) */
+  .bili-ip-badge--video-meta {
+    margin-left: 12px;
+    font-size: 13px;
     line-height: 18px;
-  }
-
-  .bili-ip-badge--publish .bili-ip-badge__icon {
-    color: #e08938;
-  }
-
-  .bili-ip-badge--publish:hover {
-    background-color: rgba(148, 153, 160, 0.10);
-    color: var(--text2, #61666d);
-  }
-
-  /* 3. Auth prompt - subtle ghost chip */
-  .bili-ip-badge--auth {
     color: var(--text3, #9499a0);
-    background-color: transparent;
-    border: 1px dashed rgba(148, 153, 160, 0.36);
+  }
+
+  /* Auth prompt styling (compact inline) */
+  .bili-ip-badge--auth {
     cursor: pointer;
+    color: var(--text3, #9499a0);
+    transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
   }
 
   .bili-ip-badge--auth:hover {
     color: #00aeec;
-    border-color: rgba(0, 174, 236, 0.55);
-    background-color: rgba(0, 174, 236, 0.08);
   }
 
-  /* Surface: Space Banner frosted glass pill */
-  .bili-ip-badge--banner.bili-ip-badge--home {
-    background: rgba(0, 0, 0, 0.38);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    color: rgba(255, 255, 255, 0.94);
-    border: 1px solid rgba(255, 255, 255, 0.22);
+  /* Space header banner pill */
+  .bili-ip-badge--banner {
+    background: rgba(0, 0, 0, 0.34);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    color: rgba(255, 255, 255, 0.90);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 4px;
     padding: 1px 7px;
+    margin-left: 8px;
     font-size: 12px;
     line-height: 18px;
-  }
-
-  .bili-ip-badge--banner.bili-ip-badge--home .bili-ip-badge__icon {
-    color: #23ade5;
   }
 
   .bili-ip-badge--banner.bili-ip-badge--auth {
-    background: rgba(0, 0, 0, 0.28);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
+    background: rgba(0, 0, 0, 0.26);
     color: rgba(255, 255, 255, 0.85);
     border: 1px dashed rgba(255, 255, 255, 0.34);
-    padding: 1px 7px;
-    font-size: 12px;
-    line-height: 18px;
   }
 
   .bili-ip-badge--banner.bili-ip-badge--auth:hover {
-    background: rgba(0, 174, 236, 0.24);
+    background: rgba(0, 174, 236, 0.22);
     border-color: rgba(35, 173, 229, 0.72);
     color: #ffffff;
   }
 
-  /* Surface: Hover Card dedicated metadata row */
+  /* Hover Card dedicated metadata row */
   .bili-ip-badge--card-row {
     display: flex;
     align-items: center;
-    gap: 5px;
     margin: 6px 0 2px 0;
     padding: 0;
     background: transparent;
@@ -1022,56 +978,15 @@
     font-size: 12px;
     line-height: 18px;
     font-weight: 400;
-    color: var(--text2, #61666d);
-  }
-
-  .bili-ip-badge--card-row.bili-ip-badge--home .bili-ip-badge__icon {
-    color: #00aeec;
+    color: var(--text3, #9499a0);
   }
 
   .bili-ip-badge--card-row.bili-ip-badge--auth {
-    color: var(--text3, #9499a0);
-    border: none;
-    background: transparent;
-    padding: 0;
+    cursor: pointer;
   }
 
   .bili-ip-badge--card-row.bili-ip-badge--auth:hover {
     color: #00aeec;
-    background: transparent;
-  }
-
-  /* Surface: Video Card muted footer metadata */
-  .bili-ip-badge--card-meta {
-    background: transparent;
-    border: none;
-    padding: 0;
-    font-size: 12px;
-    line-height: 16px;
-    color: var(--text3, #9499a0);
-  }
-
-  .bili-ip-badge--card-meta:hover {
-    background: transparent;
-    color: var(--text2, #61666d);
-  }
-
-  /* Compact modifier */
-  .bili-ip-badge--compact {
-    font-size: 11.5px;
-    line-height: 16px;
-  }
-
-  .bili-ip-badge--home.bili-ip-badge--compact {
-    padding: 0 5px;
-    margin-left: 5px;
-  }
-
-  .bili-ip-card-row {
-    display: inline-flex;
-    align-items: center;
-    margin-left: 6px;
-    flex-shrink: 0;
   }
 
   .bili-ip-space-header-slot {
@@ -1080,80 +995,27 @@
     margin-left: 8px;
   }
 
-  /* Keep dynamic author name + Home IP badge on a single horizontal line */
-  .bili-dyn-title {
-    display: inline-flex !important;
-    align-items: center !important;
-    flex-wrap: nowrap !important;
-    width: fit-content !important;
-    max-width: 100%;
-    gap: 6px;
-  }
-
-  .bili-dyn-title__text {
-    width: auto !important;
-    flex: 0 1 auto !important;
-  }
-
-  .bili-dyn-title > .bili-ip-badge {
-    margin-left: 0;
-    flex-shrink: 0;
-  }
-
   /* Dark theme support */
-  html.night-mode .bili-ip-badge--home:not(.bili-ip-badge--banner):not(.bili-ip-badge--card-row),
-  html[data-theme="dark"] .bili-ip-badge--home:not(.bili-ip-badge--banner):not(.bili-ip-badge--card-row),
-  html.bili_dark .bili-ip-badge--home:not(.bili-ip-badge--banner):not(.bili-ip-badge--card-row),
-  :host([dark]) .bili-ip-badge--home:not(.bili-ip-badge--banner):not(.bili-ip-badge--card-row) {
-    color: #5bc6f5;
-    background-color: rgba(0, 174, 236, 0.14);
-    border-color: rgba(0, 174, 236, 0.24);
-  }
-
-  html.night-mode .bili-ip-badge--publish,
-  html[data-theme="dark"] .bili-ip-badge--publish,
-  html.bili_dark .bili-ip-badge--publish,
-  :host([dark]) .bili-ip-badge--publish {
+  html.night-mode .bili-ip-badge:not(.bili-ip-badge--banner),
+  html[data-theme="dark"] .bili-ip-badge:not(.bili-ip-badge--banner),
+  html.bili_dark .bili-ip-badge:not(.bili-ip-badge--banner),
+  :host([dark]) .bili-ip-badge:not(.bili-ip-badge--banner) {
     color: var(--text3, #8d9299);
   }
 
-  html.night-mode .bili-ip-badge--publish .bili-ip-badge__icon,
-  html[data-theme="dark"] .bili-ip-badge--publish .bili-ip-badge__icon,
-  html.bili_dark .bili-ip-badge--publish .bili-ip-badge__icon,
-  :host([dark]) .bili-ip-badge--publish .bili-ip-badge__icon {
-    color: #e6a25c;
-  }
-
-  html.night-mode .bili-ip-badge--publish:hover,
-  html[data-theme="dark"] .bili-ip-badge--publish:hover,
-  html.bili_dark .bili-ip-badge--publish:hover,
-  :host([dark]) .bili-ip-badge--publish:hover {
-    background-color: rgba(255, 255, 255, 0.07);
-    color: var(--text2, #c9cdd4);
-  }
-
-  html.night-mode .bili-ip-badge--card-row,
-  html[data-theme="dark"] .bili-ip-badge--card-row,
-  html.bili_dark .bili-ip-badge--card-row,
-  :host([dark]) .bili-ip-badge--card-row {
-    color: var(--text2, #a2a7ae);
+  html.night-mode .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
+  html[data-theme="dark"] .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
+  html.bili_dark .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
+  :host([dark]) .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover {
+    color: #36b9ec;
   }
 
   @media (prefers-color-scheme: dark) {
-    .bili-ip-badge--home:not(.bili-ip-badge--banner):not(.bili-ip-badge--card-row) {
-      color: #5bc6f5;
-      background-color: rgba(0, 174, 236, 0.14);
-      border-color: rgba(0, 174, 236, 0.24);
+    .bili-ip-badge:not(.bili-ip-badge--banner) {
+      color: var(--text3, #8d9299);
     }
-    .bili-ip-badge--publish .bili-ip-badge__icon {
-      color: #e6a25c;
-    }
-    .bili-ip-badge--publish:hover {
-      background-color: rgba(255, 255, 255, 0.07);
-      color: var(--text2, #c9cdd4);
-    }
-    .bili-ip-badge--card-row {
-      color: var(--text2, #a2a7ae);
+    .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover {
+      color: #36b9ec;
     }
   }
   `;
@@ -2490,54 +2352,6 @@
     color: var(--text2);
     margin: 0 0 8px 0;
   }
-  .legend {
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: 8px 10px;
-    align-items: center;
-    font-size: 12px;
-    color: var(--text2);
-    background: var(--bg-soft);
-    padding: 10px 12px;
-    border-radius: 8px;
-    margin-bottom: 14px;
-  }
-  .pill-home {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    color: #008ac5;
-    background: rgba(0, 174, 236, 0.11);
-    border: 1px solid rgba(0, 174, 236, 0.22);
-    padding: 0 6px;
-    line-height: 18px;
-    border-radius: 4px;
-    font-size: 11.5px;
-    font-weight: 500;
-    width: fit-content;
-  }
-  .backdrop[data-theme="dark"] .pill-home {
-    color: #5bc6f5;
-    background: rgba(0, 174, 236, 0.15);
-    border-color: rgba(0, 174, 236, 0.28);
-  }
-  .pill-pub {
-    display: inline-flex;
-    align-items: center;
-    gap: 3px;
-    color: var(--text2);
-    padding: 0 4px;
-    line-height: 18px;
-    font-size: 12px;
-    width: fit-content;
-  }
-  .pill-pub-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    background: #e08938;
-    display: inline-block;
-  }
   .auth-box {
     border: 1px solid var(--line);
     border-radius: 8px;
@@ -2740,32 +2554,12 @@
     header.append(title, closeBtn);
     panel.appendChild(header);
 
-    // Legend distinguishing Home IP vs Publish IP
-    const legend = document.createElement('div');
-    legend.className = 'legend';
-    const pHome = document.createElement('span');
-    pHome.className = 'pill-home';
-    pHome.textContent = '主页IP · 地区';
-    const tHome = document.createElement('span');
-    tHome.textContent = '账号近期常用属地（需扫码授权 access_key）';
-    const pPub = document.createElement('span');
-    pPub.className = 'pill-pub';
-    const pubDot = document.createElement('span');
-    pubDot.className = 'pill-pub-dot';
-    const pubText = document.createElement('span');
-    pubText.textContent = '发布IP · 地区';
-    pPub.append(pubDot, pubText);
-    const tPub = document.createElement('span');
-    tPub.textContent = '视频/评论/动态发布时属地（免授权，二者严格区分）';
-    legend.append(pHome, tHome, pPub, tPub);
-    panel.appendChild(legend);
-
     // Auth section
     const authSec = document.createElement('div');
     authSec.className = 'section';
     const authTitle = document.createElement('div');
     authTitle.className = 'section-title';
-    authTitle.textContent = '主页 IP 授权（access_key）';
+    authTitle.textContent = '授权配置（access_key）';
     const authBox = document.createElement('div');
     authBox.className = 'auth-box';
 
@@ -2774,8 +2568,8 @@
     const updateStatusLine = () => {
       const cur = getSettings();
       statusLine.textContent = cur.accessKey
-        ? `当前状态：已配置 access_key（长度 ${cur.accessKey.length}，仅本地存储）`
-        : '当前状态：未配置（评论、视频发布 IP 仍可直接显示；主页 IP 需要授权）';
+        ? `当前状态：已授权 access_key（长度 ${cur.accessKey.length}，仅本地存储）`
+        : '当前状态：未配置（评论、视频属地可直接显示；个人主页、名片卡及图文动态属地需扫码授权）';
     };
     updateStatusLine();
 
@@ -2900,13 +2694,11 @@
     togList.className = 'toggle-list';
 
     const toggles = [
-      ['enableSpace', '个人主页头部（主页IP）'],
-      ['enableHoverCard', '用户名片悬浮卡（主页IP）'],
-      ['enableComments', '评论区（发布IP）'],
-      ['enableCommentHomeIp', '评论区附加主页IP'],
-      ['enableVideoDetail', '视频详情页（发布/主页）'],
-      ['enableVideoCards', '视频卡片列表（发布IP）'],
-      ['enableDynamic', '动态页与专栏（发布/主页）'],
+      ['enableSpace', '个人主页'],
+      ['enableHoverCard', '用户名片悬浮卡'],
+      ['enableVideoDetail', '视频详情页'],
+      ['enableComments', '评论区'],
+      ['enableDynamic', '动态与专栏'],
     ];
 
     for (const [key, labelText] of toggles) {
@@ -2946,7 +2738,7 @@
       if (opts.onChanged) opts.onChanged();
     });
     const ver = document.createElement('span');
-    ver.textContent = 'bili-ip v1.1.1';
+    ver.textContent = 'bili-ip v1.2.0';
     footer.append(cacheBtn, ver);
     panel.appendChild(footer);
 
@@ -2955,53 +2747,17 @@
 
   // --- src/ui/badge.js ---
   /**
-   * Safe DOM badge factory and idempotent upsert helper.
-   * Uses document.createElement + textContent + static SVG paths (no innerHTML with untrusted text).
+   * Native Bilibili-styled plain-text DOM badge factory and idempotent upsert helper.
+   * Internally tracks `kind` (`'home' | 'publish' | 'auth'`) while rendering App-aligned `IP属地：<region>` text.
    */
 
-  const SVG_NS = 'http://www.w3.org/2000/svg';
-
-  function createIconSvg(kind) {
-    const svg = document.createElementNS(SVG_NS, 'svg');
-    svg.setAttribute('viewBox', '0 0 16 16');
-    svg.setAttribute('fill', 'none');
-    svg.setAttribute('aria-hidden', 'true');
-    svg.setAttribute('class', 'bili-ip-badge__icon');
-
-    const path = document.createElementNS(SVG_NS, 'path');
-    path.setAttribute('fill', 'currentColor');
-
-    if (kind === 'home') {
-      // House icon for Home IP (账号近期常用属地)
-      path.setAttribute(
-        'd',
-        'M8 1.6L1.7 6.8a.6.6 0 0 0 .38 1.06H3.3v5.44c0 .44.36.8.8.8h2.5v-3.8c0-.33.27-.6.6-.6h1.6c.33 0 .6.27.6.6v3.8h2.5c.44 0 .8-.36.8-.8V7.86h1.22a.6.6 0 0 0 .38-1.06L8 1.6z'
-      );
-    } else if (kind === 'auth') {
-      // Key icon for auth prompt
-      path.setAttribute(
-        'd',
-        'M10.5 2a3.5 3.5 0 0 0-3.34 4.54L2.4 11.3a.6.6 0 0 0-.17.42V13.6c0 .33.27.6.6.6h1.88a.6.6 0 0 0 .6-.6v-.9h.9a.6.6 0 0 0 .6-.6v-.9h.75l1.4-1.4A3.5 3.5 0 1 0 10.5 2zm.75 2.25a1 1 0 1 1 0 2 1 1 0 0 1 0-2z'
-      );
-    } else {
-      // Location pin icon for Publish IP (内容发布时的属地)
-      path.setAttribute(
-        'd',
-        'M8 1.3a4.6 4.6 0 0 0-4.6 4.6c0 3.22 3.87 7.6 4.1 7.86a.67.67 0 0 0 1 0c.23-.26 4.1-4.64 4.1-7.86A4.6 4.6 0 0 0 8 1.3zm0 6.3a1.7 1.7 0 1 1 0-3.4 1.7 1.7 0 0 1 0 3.4z'
-      );
-    }
-    svg.appendChild(path);
-    return svg;
-  }
-
   /**
-   * Create a styled IP badge element.
+   * Create a native-looking IP location element (`IP属地：XX`).
    * @param {{
    *   kind: 'home' | 'publish' | 'auth',
    *   location?: string,
    *   tooltip?: string,
-   *   compact?: boolean,
-   *   surface?: 'default' | 'banner' | 'card-row' | 'card-meta',
+   *   surface?: 'inline' | 'video-meta' | 'banner' | 'card-row',
    *   onClick?: (e: MouseEvent) => void,
    * }} opts
    * @returns {HTMLSpanElement}
@@ -3010,31 +2766,24 @@
     kind,
     location = '',
     tooltip = '',
-    compact = false,
-    surface = 'default',
+    surface = 'inline',
     onClick,
   }) {
     const el = document.createElement('span');
     const classes = ['bili-ip-badge', `bili-ip-badge--${kind}`];
-    if (compact) classes.push('bili-ip-badge--compact');
-    if (surface && surface !== 'default') classes.push(`bili-ip-badge--${surface}`);
+    if (surface && surface !== 'inline') {
+      classes.push(`bili-ip-badge--${surface}`);
+    }
     el.className = classes.join(' ');
     el.setAttribute('data-bili-ip-kind', kind);
 
-    el.appendChild(createIconSvg(kind));
-
-    const label = document.createElement('span');
-    if (kind === 'home') {
-      label.textContent = `主页IP · ${location}`;
-      el.title = tooltip || `主页 IP（账号近期常用属地）：${location}`;
-    } else if (kind === 'publish') {
-      label.textContent = `发布IP · ${location}`;
-      el.title = tooltip || `发布 IP（内容发布时的属地）：${location}`;
+    if (kind === 'home' || kind === 'publish') {
+      el.textContent = `IP属地：${location}`;
+      el.title = tooltip || `IP属地：${location}`;
     } else {
-      label.textContent = surface === 'card-row' ? '主页IP · 点击扫码授权' : '主页IP · 需授权';
-      el.title = tooltip || '查看「主页 IP」需要授权 access_key，点击扫码或配置';
+      el.textContent = surface === 'card-row' ? 'IP属地：点击扫码授权' : 'IP属地 · 需授权';
+      el.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
     }
-    el.appendChild(label);
 
     if (typeof onClick === 'function') {
       el.addEventListener('click', (e) => {
@@ -3049,10 +2798,12 @@
 
   /**
    * Insert or update a badge inside `parent` without creating duplicates.
+   * Refuses to mutate DOM while `parent` (or its SSR root `#app`) is hydrating.
    * @param {Element} parent
    * @param {string} slotKey
    * @param {HTMLElement} badgeEl
    * @param {{ mode?: 'append' | 'after' | 'before', refEl?: Element | null, extraClass?: string }} [opts]
+   * @returns {boolean}
    */
   function upsertBadge(parent, slotKey, badgeEl, opts = {}) {
     if (!parent || !parent.isConnected) return false;
@@ -3175,7 +2926,7 @@
           kind: 'home',
           location: res.location,
           surface: 'banner',
-          tooltip: `主页 IP（账号近期常用属地）：${res.location}`,
+          tooltip: `IP属地：${res.location}`,
         });
         upsertBadge(curAnchor.container, SLOT_KEY, badge, {
           mode: curAnchor.mode,
@@ -3188,7 +2939,7 @@
           tooltip:
             res.status === 'auth_invalid'
               ? 'access_key 已失效或权限不足，点击重新扫码授权'
-              : '查看主页 IP 需要授权 access_key，点击扫码或配置',
+              : '查看个人主页 IP 属地需要扫码授权 access_key，点击配置',
           onClick: openSettings,
         });
         upsertBadge(curAnchor.container, SLOT_KEY, badge, {
@@ -3257,14 +3008,14 @@
           kind: 'home',
           location: res.location,
           surface: 'card-row',
-          tooltip: `主页 IP（账号近期常用属地）：${res.location}`,
+          tooltip: `IP属地：${res.location}`,
         });
         upsertBadge(curContent, HOVER_SLOT, badge);
       } else if (res.status === 'no_auth' || res.status === 'auth_invalid') {
         const badge = createIpBadge({
           kind: 'auth',
           surface: 'card-row',
-          tooltip: '查看主页 IP 需要授权 access_key，点击扫码或配置',
+          tooltip: '查看个人 IP 属地需要扫码授权 access_key，点击配置',
           onClick: openSettings,
         });
         upsertBadge(curContent, HOVER_SLOT, badge);
@@ -3309,7 +3060,7 @@
           kind: 'home',
           location: res.location,
           surface: 'card-row',
-          tooltip: `主页 IP（账号近期常用属地）：${res.location}`,
+          tooltip: `IP属地：${res.location}`,
         });
         if (footerEl) {
           upsertBadge(footerEl, HOVER_SLOT, badge, { mode: 'before' });
@@ -3320,7 +3071,7 @@
         const badge = createIpBadge({
           kind: 'auth',
           surface: 'card-row',
-          tooltip: '查看主页 IP 需要授权 access_key，点击扫码或配置',
+          tooltip: '查看个人 IP 属地需要扫码授权 access_key，点击配置',
           onClick: openSettings,
         });
         if (footerEl) {
@@ -3357,13 +3108,12 @@
   // --- src/modules/comments.js ---
   /**
    * Comments module (`bili-comments` Shadow DOM + legacy `.reply-list`).
-   * Displays Publish IP (评论发布时的 IP 属地) on top-level comments and sub-replies.
-   * Optionally displays commenter Home IP if `enableCommentHomeIp` is enabled and access_key is configured.
+   * Displays comment Publish IP (`IP属地：XX`) next to `#pubdate` / `.reply-time`
+   * on top-level comments and sub-replies, matching Bilibili App.
    */
 
   const observedRoots = new WeakSet();
   const PUB_SLOT = 'comment-pub-ip';
-  const HOME_SLOT = 'comment-home-ip';
 
   function getLitDataLocation(rendererEl) {
     const candidates = [rendererEl?.data, rendererEl?.__data, rendererEl?._data];
@@ -3412,45 +3162,6 @@
   function initCommentsModule() {
     let scheduled = false;
 
-    const homeIpObserver =
-      typeof IntersectionObserver !== 'undefined'
-        ? new IntersectionObserver(
-            (entries) => {
-              for (const entry of entries) {
-                if (!entry.isIntersecting) continue;
-                const userInfo = entry.target;
-                homeIpObserver.unobserve(userInfo);
-                attachCommentHomeIp(userInfo);
-              }
-            },
-            { rootMargin: '120px' }
-          )
-        : null;
-
-    async function attachCommentHomeIp(userInfo) {
-      const settings = getSettings();
-      if (!settings.enableCommentHomeIp || !settings.accessKey) return;
-      const sr = userInfo.shadowRoot;
-      if (!sr) return;
-      const userNameEl = sr.querySelector('#user-name');
-      if (!userNameEl) return;
-      const mid =
-        userNameEl.getAttribute('data-user-profile-id') ||
-        extractMidFromUrl(userNameEl.querySelector('a')?.getAttribute('href') || '');
-      if (!mid) return;
-      const res = await fetchHomeIp(mid);
-      if (res.status === 'ok' && res.location) {
-        ensureShadowStyle(sr);
-        const badge = createIpBadge({
-          kind: 'home',
-          location: res.location,
-          compact: true,
-          tooltip: `评论者主页 IP（近期常用属地）：${res.location}`,
-        });
-        upsertBadge(userNameEl, HOME_SLOT, badge, { mode: 'after' });
-      }
-    }
-
     function processCommentRenderer(rendererEl) {
       const sr = rendererEl.shadowRoot;
       if (!sr) return;
@@ -3477,23 +3188,10 @@
             const badge = createIpBadge({
               kind: 'publish',
               location: loc,
-              compact: true,
-              tooltip: `评论发布 IP（发送该评论时的属地）：${loc}`,
+              surface: 'inline',
+              tooltip: `IP属地：${loc}`,
             });
             upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after' });
-          }
-        }
-      }
-
-      const settings = getSettings();
-      if (settings.enableCommentHomeIp && settings.accessKey) {
-        const userInfo = sr.querySelector('bili-comment-user-info');
-        if (userInfo && userInfo.shadowRoot) {
-          observeRoot(userInfo.shadowRoot);
-          if (!userInfo.dataset.biliIpObserved) {
-            userInfo.dataset.biliIpObserved = '1';
-            if (homeIpObserver) homeIpObserver.observe(userInfo);
-            else attachCommentHomeIp(userInfo);
           }
         }
       }
@@ -3545,8 +3243,8 @@
           const badge = createIpBadge({
             kind: 'publish',
             location: loc,
-            compact: true,
-            tooltip: `评论发布 IP（发送该评论时的属地）：${loc}`,
+            surface: 'inline',
+            tooltip: `IP属地：${loc}`,
           });
           upsertBadge(timeEl, PUB_SLOT, badge, { mode: 'after' });
         }
@@ -3591,14 +3289,11 @@
   // --- src/modules/video.js ---
   /**
    * Video detail page module (`www.bilibili.com/video/*`, `/list/*`, `/bangumi/play/*`).
-   * - Video Publish IP (`发布IP · <loc>`) inside `.video-info-detail-list`
-   * - UP Home IP (`主页IP · <loc>` or clickable auth pill) inside `.up-info-container` / `.membersinfo-upcard`
-   * - Sidebar recommended cards (`.video-page-card-small`) Publish IP from passive cache or lazy lookup
+   * Displays Video Publish IP (`IP属地：XX`) in the video metadata bar (`.video-info-detail-list` / `.pubdate-ip`),
+   * matching Bilibili App's video detail presentation.
    */
 
   const VID_PUB_SLOT = 'video-pub-ip';
-  const UP_HOME_SLOT = 'video-up-home-ip';
-  const REC_PUB_SLOT = 'rec-pub-ip';
 
   function getCurrentVideoId() {
     const bvid = extractBvid(location.pathname) || extractBvid(location.href);
@@ -3608,51 +3303,8 @@
     if (state?.aid) return { aid: state.aid };
     return null;
   }
-  function initVideoModule({ openSettings }) {
+  function initVideoModule() {
     let lastVidKey = '';
-    let lastUpKey = '';
-
-    const recObserver =
-      typeof IntersectionObserver !== 'undefined'
-        ? new IntersectionObserver(
-            (entries) => {
-              for (const entry of entries) {
-                if (!entry.isIntersecting) continue;
-                const card = entry.target;
-                recObserver.unobserve(card);
-                hydrateRecCard(card);
-              }
-            },
-            { rootMargin: '150px' }
-          )
-        : null;
-
-    async function hydrateRecCard(card) {
-      if (!getSettings().enableVideoDetail) return;
-      if (!card.isConnected || isHostHydrating(card)) return;
-      const link = card.querySelector('a[href*="/video/BV"]');
-      const bvid = extractBvid(link?.getAttribute('href') || '');
-      if (!bvid) return;
-
-      let loc = passiveStore.getVideoLocation(bvid);
-      if (!loc) {
-        loc = await fetchVideoPublishIp({ bvid });
-      }
-      if (!loc) return;
-      if (!card.isConnected || isHostHydrating(card)) return;
-      const infoEl = card.querySelector('.info');
-      if (!infoEl) return;
-      const badge = createIpBadge({
-        kind: 'publish',
-        location: loc,
-        compact: true,
-        surface: 'card-meta',
-        tooltip: `视频发布 IP（投稿时的属地）：${loc}`,
-      });
-      badge.style.marginLeft = '0';
-      badge.style.marginTop = '3px';
-      upsertBadge(infoEl, REC_PUB_SLOT, badge);
-    }
 
     async function refreshVideoPublishIp() {
       const metaList = document.querySelector('.video-info-detail-list');
@@ -3690,132 +3342,24 @@
       const badge = createIpBadge({
         kind: 'publish',
         location: loc,
-        tooltip: `视频发布 IP（投稿时的属地）：${loc}`,
+        surface: 'video-meta',
+        tooltip: `IP属地：${loc}`,
       });
-      if (pubdateEl) {
-        upsertBadge(pubdateEl, VID_PUB_SLOT, badge);
-      } else {
-        upsertBadge(curMeta, VID_PUB_SLOT, badge);
-      }
-    }
-
-    async function refreshUpHomeIp() {
-      const settings = getSettings();
-      const upTop = document.querySelector('.up-detail-top, .up-info__detail .up-detail-top');
-      if (!upTop || isHostHydrating(upTop)) return;
-
-      if (!settings.enableVideoDetail) {
-        removeBadge(upTop, UP_HOME_SLOT);
-        lastUpKey = '';
-        return;
-      }
-
-      const upLink = upTop.querySelector('a.up-name[href*="space.bilibili.com/"], a[href*="space.bilibili.com/"]');
-      const mid = extractMidFromUrl(upLink?.getAttribute('href') || '');
-      if (!mid) return;
-
-      const reqKey = `${mid}|${settings.accessKey ? '1' : '0'}`;
-      if (lastUpKey === reqKey && upTop.querySelector(`[data-bili-ip-slot="${UP_HOME_SLOT}"]`)) {
-        return;
-      }
-      lastUpKey = reqKey;
-
-      const res = await fetchHomeIp(mid);
-      const curTop = document.querySelector('.up-detail-top, .up-info__detail .up-detail-top');
-      if (!curTop || isHostHydrating(curTop)) {
-        lastUpKey = '';
-        return;
-      }
-
-      if (res.status === 'ok' && res.location) {
-        const badge = createIpBadge({
-          kind: 'home',
-          location: res.location,
-          compact: true,
-          tooltip: `UP 主主页 IP（近期常用属地）：${res.location}`,
-        });
-        upsertBadge(curTop, UP_HOME_SLOT, badge);
-      } else if (res.status === 'no_auth' || res.status === 'auth_invalid') {
-        const badge = createIpBadge({
-          kind: 'auth',
-          compact: true,
-          tooltip: '查看 UP 主主页 IP 需要授权 access_key，点击扫码或配置',
-          onClick: openSettings,
-        });
-        upsertBadge(curTop, UP_HOME_SLOT, badge);
-      }
-
-      // Also handle multi-member collab UP cards if present
-      const memberCards = document.querySelectorAll('.membersinfo-upcard');
-      for (const mc of memberCards) {
-        if (!mc.isConnected || isHostHydrating(mc)) continue;
-        const a = mc.querySelector('a[href*="space.bilibili.com/"]');
-        const mmid = extractMidFromUrl(a?.getAttribute('href') || '');
-        if (!mmid || mc.dataset.biliIpDone === `${mmid}|${settings.accessKey ? 1 : 0}`) continue;
-        mc.dataset.biliIpDone = `${mmid}|${settings.accessKey ? 1 : 0}`;
-        fetchHomeIp(mmid).then((r) => {
-          if (r.status === 'ok' && r.location) {
-            const nameBox = mc.querySelector('.staff-name, .info') || mc;
-            upsertBadge(
-              nameBox,
-              `${UP_HOME_SLOT}-${mmid}`,
-              createIpBadge({
-                kind: 'home',
-                location: r.location,
-                compact: true,
-                tooltip: `联合投稿人主页 IP：${r.location}`,
-              })
-            );
-          }
-        });
-      }
-    }
-
-    function scanRecCards() {
-      if (!getSettings().enableVideoDetail) return;
-      const cards = document.querySelectorAll('.video-page-card-small');
-      for (const card of cards) {
-        if (!card.isConnected || isHostHydrating(card)) continue;
-        const link = card.querySelector('a[href*="/video/BV"]');
-        const bvid = extractBvid(link?.getAttribute('href') || '');
-        if (!bvid) continue;
-        if (card.dataset.biliIpBvid === bvid && card.querySelector(`[data-bili-ip-slot="${REC_PUB_SLOT}"]`)) {
-          continue;
-        }
-        card.dataset.biliIpBvid = bvid;
-        const passiveLoc = passiveStore.getVideoLocation(bvid);
-        if (passiveLoc) {
-          const infoEl = card.querySelector('.info');
-          if (infoEl) {
-            const badge = createIpBadge({
-              kind: 'publish',
-              location: passiveLoc,
-              compact: true,
-              surface: 'card-meta',
-              tooltip: `视频发布 IP（投稿时的属地）：${passiveLoc}`,
-            });
-            badge.style.marginLeft = '0';
-            badge.style.marginTop = '3px';
-            upsertBadge(infoEl, REC_PUB_SLOT, badge);
-          }
-        } else if (recObserver) {
-          recObserver.observe(card);
-        }
-      }
+      const inserted = pubdateEl
+        ? upsertBadge(pubdateEl, VID_PUB_SLOT, badge)
+        : upsertBadge(curMeta, VID_PUB_SLOT, badge);
+      if (!inserted) lastVidKey = '';
     }
 
     passiveStore.onUpdate((kind) => {
       if (kind === 'video') {
         refreshVideoPublishIp();
-        scanRecCards();
       }
     });
 
     function refresh() {
       if (!/^\/(video|list|bangumi\/play)\//.test(location.pathname)) return;
       refreshVideoPublishIp();
-      refreshUpHomeIp();
-      scanRecCards();
     }
 
     return { refresh };
@@ -3824,16 +3368,13 @@
   // --- src/modules/dynamic.js ---
   /**
    * Dynamic feed & Opus detail module (`t.bilibili.com/*`, `space.bilibili.com/<uid>/dynamic`, `www.bilibili.com/opus/*`).
-   * Strictly distinguishes:
-   * - Author Home IP (`主页IP · <loc>`) next to `.bili-dyn-title__text` / `.opus-module-author__name`
-   * - Dynamic/Video Publish IP (`发布IP · <loc>`) next to `.bili-dyn-time` / `.opus-module-author__pub__text`
+   * Displays Publish IP (`IP属地：XX`) next to `.bili-dyn-time` / `.opus-module-author__pub__text`,
+   * matching Bilibili App's presentation without adding badges to author names.
    */
 
   const DYN_PUB_SLOT = 'dyn-pub-ip';
-  const DYN_HOME_SLOT = 'dyn-home-ip';
   const OPUS_PUB_SLOT = 'opus-pub-ip';
-  const OPUS_HOME_SLOT = 'opus-home-ip';
-  function initDynamicModule({ openSettings }) {
+  function initDynamicModule() {
     const itemObserver =
       typeof IntersectionObserver !== 'undefined'
         ? new IntersectionObserver(
@@ -3909,58 +3450,34 @@
       if (!itemEl.isConnected || isHostHydrating(itemEl)) return;
       const { dynId, mid, bvid, pubLocationText } = findDynMetadata(itemEl);
 
-      // A. Publish IP (video pub_location OR dynamic pub_location_text / ptime_location_text)
       const timeEl = itemEl.querySelector('.bili-dyn-time');
-      if (timeEl) {
-        let pubLoc = pubLocationText;
-        let tipPrefix = '动态发布 IP（发布时的属地）';
-        if (bvid) {
-          pubLoc = passiveStore.getVideoLocation(bvid) || (await fetchVideoPublishIp({ bvid }));
-          tipPrefix = '视频发布 IP（投稿时的属地）';
-        } else if (!pubLoc && settings.accessKey && dynId) {
-          if (mid) {
-            const map = await fetchDynamicSpacePublishIps(mid);
-            pubLoc = map[dynId] || '';
-          }
-          if (!pubLoc) {
-            pubLoc = await fetchDynamicDetailGrpc(dynId);
-          }
+      if (!timeEl) return;
+
+      let pubLoc = pubLocationText;
+      if (bvid) {
+        pubLoc = passiveStore.getVideoLocation(bvid) || (await fetchVideoPublishIp({ bvid }));
+      } else if (!pubLoc && settings.accessKey && dynId) {
+        if (mid) {
+          const map = await fetchDynamicSpacePublishIps(mid);
+          pubLoc = map[dynId] || '';
         }
-        if (pubLoc) {
-          upsertBadge(
-            timeEl,
-            DYN_PUB_SLOT,
-            createIpBadge({
-              kind: 'publish',
-              location: pubLoc,
-              compact: true,
-              tooltip: `${tipPrefix}：${pubLoc}`,
-            }),
-            { mode: 'after' }
-          );
+        if (!pubLoc) {
+          pubLoc = await fetchDynamicDetailGrpc(dynId);
         }
       }
 
-      // B. Home IP (only when access_key is present, so dense feeds aren't cluttered with auth prompts)
-      if (mid && settings.accessKey) {
-        const titleEl = itemEl.querySelector('.bili-dyn-title__text, .bili-dyn-title');
-        if (titleEl) {
-          const res = await fetchHomeIp(mid);
-          if (res.status === 'ok' && res.location) {
-            upsertBadge(
-              titleEl,
-              DYN_HOME_SLOT,
-              createIpBadge({
-                kind: 'home',
-                location: res.location,
-                compact: true,
-                tooltip: `作者主页 IP（近期常用属地）：${res.location}`,
-              }),
-              { mode: 'after' }
-            );
-          }
-        }
-      }
+      if (!pubLoc || !timeEl.isConnected || isHostHydrating(timeEl)) return;
+      upsertBadge(
+        timeEl,
+        DYN_PUB_SLOT,
+        createIpBadge({
+          kind: 'publish',
+          location: pubLoc,
+          surface: 'inline',
+          tooltip: `IP属地：${pubLoc}`,
+        }),
+        { mode: 'after' }
+      );
     }
 
     async function hydrateOpusPage() {
@@ -3973,89 +3490,54 @@
       const authEl = document.querySelector('.opus-module-author');
       if (!authEl || isHostHydrating(authEl)) return;
 
-      let meta = passiveStore.dynamics.get(opusId);
-      let mid = meta?.mid || '';
-      if (!mid) {
-        const link = authEl.querySelector('a[href*="space.bilibili.com/"]');
-        mid = extractMidFromUrl(link?.getAttribute('href') || '') || '';
-      }
-      if (!mid) {
-        const nameText = authEl.querySelector('.opus-module-author__name')?.textContent?.trim() || '';
-        for (const candidate of passiveStore.dynamics.values()) {
-          if (candidate.name === nameText && candidate.mid) {
-            mid = candidate.mid;
-            break;
-          }
-        }
-      }
-      if (!mid) {
-        const fetched = await fetchOpusDetail(opusId);
-        if (fetched) {
-          meta = fetched;
-          mid = fetched.mid || '';
-        }
-      }
-
-      // 1. Author Home IP
-      const nameRow = authEl.querySelector('.opus-module-author__name-row');
-      const nameEl = authEl.querySelector('.opus-module-author__name');
-      if (mid && (nameEl || nameRow)) {
-        const targetKey = `${opusId}|${mid}|${settings.accessKey ? 1 : 0}`;
-        if (authEl.dataset.biliIpHomeKey !== targetKey) {
-          authEl.dataset.biliIpHomeKey = targetKey;
-          const res = await fetchHomeIp(mid);
-          const target = nameEl || nameRow;
-          if (res.status === 'ok' && res.location) {
-            upsertBadge(
-              target,
-              OPUS_HOME_SLOT,
-              createIpBadge({
-                kind: 'home',
-                location: res.location,
-                tooltip: `作者主页 IP（近期常用属地）：${res.location}`,
-              }),
-              { mode: 'after' }
-            );
-          } else if (res.status === 'no_auth' || res.status === 'auth_invalid') {
-            upsertBadge(
-              target,
-              OPUS_HOME_SLOT,
-              createIpBadge({
-                kind: 'auth',
-                compact: true,
-                tooltip: '查看作者主页 IP 需要授权 access_key，点击扫码或配置',
-                onClick: openSettings,
-              }),
-              { mode: 'after' }
-            );
-          }
-        }
-      }
-
-      // 2. Opus Publish IP
       const pubTextEl = authEl.querySelector('.opus-module-author__pub__text');
-      if (pubTextEl && authEl.dataset.biliIpPubKey !== `${opusId}|${settings.accessKey ? 1 : 0}`) {
-        authEl.dataset.biliIpPubKey = `${opusId}|${settings.accessKey ? 1 : 0}`;
-        let pubLoc = meta?.pubLocationText || '';
-        if (!pubLoc && meta?.bvid) {
-          pubLoc = await fetchVideoPublishIp({ bvid: meta.bvid });
-        }
-        if (!pubLoc && settings.accessKey) {
-          pubLoc = await fetchDynamicDetailGrpc(opusId);
-        }
-        if (pubLoc) {
-          upsertBadge(
-            pubTextEl,
-            OPUS_PUB_SLOT,
-            createIpBadge({
-              kind: 'publish',
-              location: pubLoc,
-              compact: true,
-              tooltip: `动态/专栏发布 IP（发布时的属地）：${pubLoc}`,
-            }),
-            { mode: 'after' }
-          );
-        }
+      if (!pubTextEl || isHostHydrating(pubTextEl)) return;
+
+      const reqKey = `${opusId}|${settings.accessKey ? 1 : 0}`;
+      if (
+        authEl.dataset.biliIpPubKey === reqKey &&
+        authEl.querySelector(`[data-bili-ip-slot="${OPUS_PUB_SLOT}"]`)
+      ) {
+        return;
+      }
+      authEl.dataset.biliIpPubKey = reqKey;
+
+      let meta = passiveStore.dynamics.get(opusId);
+      if (!meta) {
+        meta = await fetchOpusDetail(opusId);
+      }
+
+      let pubLoc = meta?.pubLocationText || '';
+      if (!pubLoc && meta?.bvid) {
+        pubLoc =
+          passiveStore.getVideoLocation(meta.bvid) ||
+          (await fetchVideoPublishIp({ bvid: meta.bvid }));
+      }
+      if (!pubLoc && settings.accessKey) {
+        pubLoc = await fetchDynamicDetailGrpc(opusId);
+      }
+      if (!pubLoc) return;
+
+      const curAuth = document.querySelector('.opus-module-author');
+      const curPubText = curAuth?.querySelector('.opus-module-author__pub__text');
+      if (!curPubText || isHostHydrating(curPubText)) {
+        delete authEl.dataset.biliIpPubKey;
+        return;
+      }
+
+      const ok = upsertBadge(
+        curPubText,
+        OPUS_PUB_SLOT,
+        createIpBadge({
+          kind: 'publish',
+          location: pubLoc,
+          surface: 'inline',
+          tooltip: `IP属地：${pubLoc}`,
+        }),
+        { mode: 'after' }
+      );
+      if (!ok) {
+        delete authEl.dataset.biliIpPubKey;
       }
     }
 
@@ -4085,137 +3567,6 @@
       if (!getSettings().enableDynamic) return;
       scanDynamicItems();
       hydrateOpusPage();
-    }
-
-    return { refresh };
-  }
-
-  // --- src/modules/videoCards.js ---
-  /**
-   * Home, Ranking, Popular, Search, and Space video card Publish IP module.
-   * Uses passive cache first (`ranking/v2`, `popular`, `view/detail`), then IntersectionObserver
-   * with a short dwell debounce + rate-limited queue to query `app.bilibili.com/x/v2/view`.
-   */
-
-  const CARD_SLOT = 'card-pub-ip';
-  const CARD_SELECTOR = [
-    '.bili-video-card',
-    '.rank-item',
-    '.video-card',
-    '.small-item',
-    '.bili-rank-list-video__item',
-  ].join(', ');
-  function initVideoCardsModule() {
-    const pendingTimers = new WeakMap();
-
-    async function hydrateCard(cardEl, bvid) {
-      if (!getSettings().enableVideoCards) return;
-      let loc = passiveStore.getVideoLocation(bvid);
-      if (!loc) {
-        loc = await fetchVideoPublishIp({ bvid });
-      }
-      if (!loc || !cardEl.isConnected || isHostHydrating(cardEl)) return;
-      // Verify card wasn't recycled to a different bvid
-      const curLink = cardEl.querySelector('a[href*="/video/BV"]');
-      const curBvid = extractBvid(curLink?.getAttribute('href') || '');
-      if (curBvid && curBvid !== bvid) return;
-
-      const target =
-        cardEl.querySelector('.bili-video-card__info--bottom') ||
-        cardEl.querySelector('.bili-video-card__subtitle') ||
-        cardEl.querySelector('.video-card__info .video-stat, .video-card__info') ||
-        cardEl.querySelector('.detail-state, .playinfo, .meta') ||
-        cardEl.querySelector('.bili-video-card__info, .bili-video-card__details');
-      if (!target) return;
-
-      const badge = createIpBadge({
-        kind: 'publish',
-        location: loc,
-        compact: true,
-        surface: 'card-meta',
-        tooltip: `视频发布 IP（投稿时的属地）：${loc}`,
-      });
-      const isOwnLine =
-        target.classList.contains('bili-video-card__details') ||
-        target.classList.contains('video-card__info');
-      if (isOwnLine) {
-        badge.style.marginLeft = '0';
-        badge.style.marginTop = '3px';
-      }
-      upsertBadge(target, CARD_SLOT, badge, { extraClass: isOwnLine ? '' : 'bili-ip-card-row' });
-    }
-
-    const io =
-      typeof IntersectionObserver !== 'undefined'
-        ? new IntersectionObserver(
-            (entries) => {
-              for (const entry of entries) {
-                const card = entry.target;
-                if (entry.isIntersecting) {
-                  if (pendingTimers.has(card)) continue;
-                  const tid = setTimeout(() => {
-                    pendingTimers.delete(card);
-                    io.unobserve(card);
-                    const bvid = card.dataset.biliIpCardBvid;
-                    if (bvid) hydrateCard(card, bvid);
-                  }, 220);
-                  pendingTimers.set(card, tid);
-                } else if (pendingTimers.has(card)) {
-                  clearTimeout(pendingTimers.get(card));
-                  pendingTimers.delete(card);
-                }
-              }
-            },
-            { rootMargin: '80px' }
-          )
-        : null;
-
-    function scan() {
-      if (!getSettings().enableVideoCards) return;
-      // Skip video detail page sidebar (handled by video.js)
-      if (/^\/video\//.test(location.pathname)) return;
-
-      const cards = document.querySelectorAll(CARD_SELECTOR);
-      for (const card of cards) {
-        if (!card.isConnected || isHostHydrating(card)) continue;
-        // Skip skeleton placeholders
-        if (
-          card.classList.contains('bili-video-card') &&
-          !card.querySelector(
-            '.bili-video-card__info--tit, .bili-video-card__info--bottom, .bili-video-card__title, .bili-video-card__subtitle'
-          )
-        ) {
-          continue;
-        }
-        const link = card.querySelector('a[href*="/video/BV"]');
-        const bvid = extractBvid(link?.getAttribute('href') || '');
-        if (!bvid) continue;
-
-        if (
-          card.dataset.biliIpCardBvid === bvid &&
-          card.querySelector(`[data-bili-ip-slot="${CARD_SLOT}"]`)
-        ) {
-          continue;
-        }
-        card.dataset.biliIpCardBvid = bvid;
-
-        const cached = passiveStore.getVideoLocation(bvid);
-        if (cached) {
-          hydrateCard(card, bvid);
-        } else if (io) {
-          io.observe(card);
-        } else {
-          hydrateCard(card, bvid);
-        }
-      }
-    }
-
-    passiveStore.onUpdate((kind) => {
-      if (kind === 'video') scan();
-    });
-
-    function refresh() {
-      scan();
     }
 
     return { refresh };
@@ -4315,7 +3666,6 @@
       initCommentsModule(ctx),
       initVideoModule(ctx),
       initDynamicModule(ctx),
-      initVideoCardsModule(ctx),
     ];
 
     installSpaRouteHooks();

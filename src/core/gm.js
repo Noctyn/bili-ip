@@ -151,10 +151,8 @@ export const DEFAULT_SETTINGS = {
   accessKeyAppKey: '783bbb7264451d82',
   enableSpace: true,
   enableHoverCard: true,
-  enableComments: true,
-  enableCommentHomeIp: false,
   enableVideoDetail: true,
-  enableVideoCards: true,
+  enableComments: true,
   enableDynamic: true,
 };
 

@@ -32,6 +32,35 @@ def load_cookies():
     return cookies
 
 
+def _pb_varint(n: int) -> bytes:
+    out = bytearray()
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        if n:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            break
+    return bytes(out)
+
+
+def _pb_bytes(field_no: int, data: bytes) -> bytes:
+    return _pb_varint((field_no << 3) | 2) + _pb_varint(len(data)) + data
+
+
+def _pb_int(field_no: int, val: int) -> bytes:
+    return _pb_varint((field_no << 3) | 0) + _pb_varint(val)
+
+
+def _build_dyn_detail_grpc(loc_text: str) -> bytes:
+    author_msg = _pb_bytes(2, 'UP主'.encode('utf-8')) + _pb_bytes(14, loc_text.encode('utf-8'))
+    mod_msg = _pb_int(1, 1) + _pb_bytes(2, author_msg)
+    item_msg = _pb_int(1, 1) + _pb_bytes(3, mod_msg)
+    reply_msg = _pb_bytes(1, item_msg)
+    return b'\x00' + len(reply_msg).to_bytes(4, 'big') + reply_msg
+
+
 def make_http_handler(mock_state):
     def handle_request(opts):
         url = opts.get('url', '')
@@ -57,6 +86,15 @@ def make_http_handler(mock_state):
                 },
             }, ensure_ascii=False)
             return {'status': 200, 'responseText': body, 'headers': ''}
+
+        if mock_state['mock_space_tag'] and 'bilibili.app.dynamic.v2.Dynamic/DynDetail' in url:
+            raw = _build_dyn_detail_grpc('IP属地：浙江')
+            return {
+                'status': 200,
+                'responseBase64': base64.b64encode(raw).decode('ascii'),
+                'responseText': '',
+                'headers': '',
+            }
 
         body_bytes = None
         if opts.get('dataBase64'):
@@ -183,17 +221,12 @@ def run_e2e():
         page.on('pageerror', lambda err: page_errors.append(str(err)))
 
         # ==========================================================
-        # 1. VIDEO PAGE: Publish IP + Comments + Sub-replies + Hover + UP + Related
+        # 1. VIDEO PAGE: Video Publish IP + Comments + Sub-replies + Hover
         # ==========================================================
         print('[1] Testing Video Page (BV1bLkWzBEx3)...')
         page.goto('https://www.bilibili.com/video/BV1bLkWzBEx3', wait_until='domcontentloaded', timeout=30000)
         page.wait_for_function(
-            """() => {
-                const pub = document.querySelector('.video-info-detail-list [data-bili-ip-kind="publish"]');
-                const up = document.querySelector('.up-detail-top [data-bili-ip-kind]');
-                const rec = document.querySelector('.video-page-card-small [data-bili-ip-kind="publish"]');
-                return !!(pub && up && rec);
-            }""",
+            "() => !!document.querySelector('.video-info-detail-list [data-bili-ip-kind=\"publish\"]')",
             timeout=15000,
         )
         page.wait_for_timeout(800)
@@ -204,14 +237,14 @@ def run_e2e():
             const up = document.querySelector('.up-detail-top');
             return {
                 videoPubBadges: [...(meta?.querySelectorAll('[data-bili-ip-kind="publish"]') || [])].map(e => e.textContent.trim()),
-                upAuthBadges: [...(up?.querySelectorAll('[data-bili-ip-kind="auth"], [data-bili-ip-kind="home"]') || [])].map(e => e.textContent.trim()),
-                recPubBadges: [...document.querySelectorAll('.video-page-card-small [data-bili-ip-kind="publish"]')].map(e => e.textContent.trim()),
+                upBadges: [...(up?.querySelectorAll('[data-bili-ip-kind]') || [])].map(e => e.textContent.trim()),
+                recBadges: [...document.querySelectorAll('.video-page-card-small [data-bili-ip-kind]')].map(e => e.textContent.trim()),
             };
         }""")
-        print('  Video header/UP/rec:', vid_meta_badges)
-        assert any('发布IP · 浙江' in t for t in vid_meta_badges['videoPubBadges']), f'Expected 发布IP · 浙江, got {vid_meta_badges}'
-        assert len(vid_meta_badges['upAuthBadges']) >= 1, 'Expected UP auth/home badge'
-        assert len(vid_meta_badges['recPubBadges']) >= 1, 'Expected sidebar related video Publish IP badges'
+        print('  Video header/non-App check:', vid_meta_badges)
+        assert any(t == 'IP属地：浙江' for t in vid_meta_badges['videoPubBadges']), f'Expected IP属地：浙江, got {vid_meta_badges}'
+        assert len(vid_meta_badges['upBadges']) == 0, f'Expected 0 UP bar badges (App parity), got {vid_meta_badges}'
+        assert len(vid_meta_badges['recBadges']) == 0, f'Expected 0 sidebar rec badges (App parity), got {vid_meta_badges}'
         page.screenshot(path=str(ARTIFACTS_DIR / '01_video_header_and_rec.png'))
 
         # ==========================================================
@@ -259,11 +292,7 @@ def run_e2e():
         delayed_page.route('**/*.js*', delay_video_bundle)
         delayed_page.goto('https://www.bilibili.com/video/BV1a7CwzDEzr/', wait_until='domcontentloaded', timeout=30000)
         delayed_page.wait_for_function(
-            """() => {
-                const pub = document.querySelector('.video-info-detail-list [data-bili-ip-kind="publish"]');
-                const up = document.querySelector('.up-detail-top [data-bili-ip-kind]');
-                return !!(pub && up);
-            }""",
+            "() => !!document.querySelector('.video-info-detail-list [data-bili-ip-kind=\"publish\"]')",
             timeout=20000,
         )
         delayed_page.wait_for_timeout(1000)
@@ -279,6 +308,7 @@ def run_e2e():
                 pre,
                 pub: [...document.querySelectorAll('.video-info-detail-list [data-bili-ip-kind="publish"]')].map(e => e.textContent.trim()),
                 up: [...document.querySelectorAll('.up-detail-top [data-bili-ip-kind]')].map(e => e.textContent.trim()),
+                rec: [...document.querySelectorAll('.video-page-card-small [data-bili-ip-kind]')].map(e => e.textContent.trim()),
             };
         }""")
         print('  Delayed bundle stats:', {'delayedCount': len(delayed_urls), **pre_check})
@@ -286,7 +316,8 @@ def run_e2e():
         assert pre_check['pre'] and pre_check['pre']['maxBadgesWhileSsr'] == 0, (
             f'Badges mutated #app while data-server-rendered was still active: {pre_check}'
         )
-        assert len(pre_check['pub']) >= 1 and len(pre_check['up']) >= 1, f'Missing badges after delayed hydration: {pre_check}'
+        assert any(t == 'IP属地：广西' for t in pre_check['pub']), f'Missing IP属地：广西 after delayed hydration: {pre_check}'
+        assert len(pre_check['up']) == 0 and len(pre_check['rec']) == 0, f'Unexpected non-App badges: {pre_check}'
         assert len(delayed_errors) == 0, f'Delayed bundle page runtime errors: {delayed_errors}'
         delayed_page.screenshot(path=str(ARTIFACTS_DIR / '01b_video_delayed_bundle.png'))
         delayed_page.close()
@@ -303,8 +334,11 @@ def run_e2e():
             const threads = [...host.shadowRoot.querySelectorAll('bili-comment-thread-renderer')];
             const topBadges = [];
             const subBadges = [];
+            let homeCount = 0;
             for (const t of threads) {
                 const c = t.shadowRoot?.querySelector('bili-comment-renderer');
+                const ui = c?.shadowRoot?.querySelector('bili-comment-user-info');
+                if (ui?.shadowRoot?.querySelector('[data-bili-ip-kind="home"]')) homeCount++;
                 const act = c?.shadowRoot?.querySelector('bili-comment-action-buttons-renderer');
                 const cb = act?.shadowRoot?.querySelector('[data-bili-ip-kind="publish"]');
                 if (cb) topBadges.push(cb.textContent.trim());
@@ -316,11 +350,13 @@ def run_e2e():
                     if (sb) subBadges.push(sb.textContent.trim());
                 }
             }
-            return { threadCount: threads.length, topBadgeCount: topBadges.length, subBadgeCount: subBadges.length, topSample: topBadges.slice(0, 5), subSample: subBadges.slice(0, 5) };
+            return { threadCount: threads.length, topBadgeCount: topBadges.length, subBadgeCount: subBadges.length, homeCount, topSample: topBadges.slice(0, 5), subSample: subBadges.slice(0, 5) };
         }""")
         print('  Comments stats:', comment_stats)
-        assert comment_stats.get('topBadgeCount', 0) >= 3, f'Expected >=3 top comment Publish IPs, got {comment_stats}'
-        assert comment_stats.get('subBadgeCount', 0) >= 1, f'Expected >=1 sub-reply Publish IP, got {comment_stats}'
+        assert comment_stats.get('topBadgeCount', 0) >= 3, f'Expected >=3 top comment IPs, got {comment_stats}'
+        assert comment_stats.get('subBadgeCount', 0) >= 1, f'Expected >=1 sub-reply IP, got {comment_stats}'
+        assert comment_stats.get('homeCount', 0) == 0, f'Expected 0 commenter Home IPs (App parity), got {comment_stats}'
+        assert all(t.startswith('IP属地：') for t in comment_stats['topSample']), f'Expected native IP属地： format: {comment_stats}'
         page.screenshot(path=str(ARTIFACTS_DIR / '02_video_comments.png'))
 
         # Hover commenter name to test bili-user-profile hover card (unauthorized state first, then authenticated mocked state)
@@ -357,7 +393,7 @@ def run_e2e():
             return b ? { kind: b.getAttribute('data-bili-ip-kind'), text: b.textContent.trim(), inTitle } : null;
         }""")
         print('  Comment hover card (unauth):', hover_unauth)
-        assert hover_unauth and hover_unauth['kind'] == 'auth' and not hover_unauth['inTitle'], f'Expected auth row outside #title on hover card, got {hover_unauth}'
+        assert hover_unauth and hover_unauth['kind'] == 'auth' and hover_unauth['text'] == 'IP属地：点击扫码授权' and not hover_unauth['inTitle'], f'Expected clean auth row outside #title on hover card, got {hover_unauth}'
         page.screenshot(path=str(ARTIFACTS_DIR / '02b_comment_hover_card.png'))
 
         # ==========================================================
@@ -426,7 +462,7 @@ def run_e2e():
             return b ? { kind: b.getAttribute('data-bili-ip-kind'), text: b.textContent.trim() } : null;
         }""")
         print('  Space authenticated badge:', space_auth)
-        assert space_auth and space_auth['kind'] == 'home' and '主页IP · 浙江' in space_auth['text'], f'Expected 主页IP · 浙江, got {space_auth}'
+        assert space_auth and space_auth['kind'] == 'home' and space_auth['text'] == 'IP属地：浙江', f'Expected IP属地：浙江, got {space_auth}'
         page.screenshot(path=str(ARTIFACTS_DIR / '04_space_home_ip.png'))
 
         # Sync shared GM storage across origins (t.bilibili.com, www.bilibili.com) just like Tampermonkey
@@ -434,18 +470,19 @@ def run_e2e():
         page.add_init_script(f"window.__BILI_IP_SHARED_INIT__ = {json.dumps(shared_store, ensure_ascii=False)};")
 
         # ==========================================================
-        # 3. SPACE DYNAMIC TAB: Home IP vs Publish IP distinction
+        # 3. SPACE DYNAMIC TAB: App-parity Publish IP next to time only
         # ==========================================================
         print('[3] Testing Space Dynamic Tab (/946974/dynamic)...')
         page.goto('https://space.bilibili.com/946974/dynamic', wait_until='domcontentloaded', timeout=30000)
         page.wait_for_timeout(4500)
         dyn_space = page.evaluate("""() => {
             const pubBadges = [...document.querySelectorAll('.bili-dyn-item [data-bili-ip-kind="publish"]')].map(e => e.textContent.trim());
-            const homeBadges = [...document.querySelectorAll('.bili-dyn-item [data-bili-ip-kind="home"]')].map(e => e.textContent.trim());
-            return { pubCount: pubBadges.length, homeCount: homeBadges.length, pubSample: pubBadges.slice(0, 4), homeSample: homeBadges.slice(0, 4) };
+            const titleBadges = [...document.querySelectorAll('.bili-dyn-item .bili-dyn-title [data-bili-ip-kind]')].map(e => e.textContent.trim());
+            return { pubCount: pubBadges.length, titleCount: titleBadges.length, pubSample: pubBadges.slice(0, 4) };
         }""")
         print('  Space Dynamic badges:', dyn_space)
-        assert dyn_space['pubCount'] >= 1 and dyn_space['homeCount'] >= 1, f'Expected both Home & Publish badges on dynamic tab, got {dyn_space}'
+        assert dyn_space['pubCount'] >= 1 and any(t.startswith('IP属地：') for t in dyn_space['pubSample']), f'Expected native IP属地： badges on dynamic tab, got {dyn_space}'
+        assert dyn_space['titleCount'] == 0, f'Expected 0 badges on .bili-dyn-title (App parity), got {dyn_space}'
         page.screenshot(path=str(ARTIFACTS_DIR / '05_space_dynamic.png'))
 
         # ==========================================================
@@ -457,10 +494,11 @@ def run_e2e():
         dyn_feed = page.evaluate("""() => {
             const pub = [...document.querySelectorAll('.bili-dyn-item [data-bili-ip-kind="publish"]')].map(e => e.textContent.trim());
             const home = [...document.querySelectorAll('.bili-dyn-item [data-bili-ip-kind="home"]')].map(e => e.textContent.trim());
-            return { pubCount: pub.length, homeCount: home.length, pubSample: pub.slice(0, 4), homeSample: home.slice(0, 4) };
+            const titleBadges = [...document.querySelectorAll('.bili-dyn-title [data-bili-ip-kind]')].length;
+            return { pubCount: pub.length, homeCount: home.length, titleBadges, pubSample: pub.slice(0, 4) };
         }""")
         print('  t.bilibili.com badges:', dyn_feed)
-        assert dyn_feed['homeCount'] >= 1, f'Expected Home IP badges on t.bilibili.com, got {dyn_feed}'
+        assert dyn_feed['homeCount'] == 0 and dyn_feed['titleBadges'] == 0, f'Expected 0 author Home IP badges on dynamic feed (App parity), got {dyn_feed}'
 
         dyn_hover_box = page.evaluate("""() => {
             const el = document.querySelector('.bili-dyn-item__avatar, .bili-dyn-title__text');
@@ -477,7 +515,7 @@ def run_e2e():
             return b ? { text: b.textContent.trim(), inHeader } : null;
         }""")
         print('  t.bilibili.com hover card:', classic_hover)
-        assert classic_hover and '主页IP' in classic_hover['text'] and not classic_hover['inHeader'], f'Expected 主页IP row outside header on classic hover card, got {classic_hover}'
+        assert classic_hover and classic_hover['text'].startswith('IP属地：') and not classic_hover['inHeader'], f'Expected native IP属地 row outside header on classic hover card, got {classic_hover}'
         page.screenshot(path=str(ARTIFACTS_DIR / '06_dynamic_feed_and_hover.png'))
 
         # ==========================================================
@@ -485,11 +523,15 @@ def run_e2e():
         # ==========================================================
         print('[5] Testing Opus Page (1271245104890249267)...')
         page.goto('https://www.bilibili.com/opus/1271245104890249267', wait_until='domcontentloaded', timeout=30000)
-        page.wait_for_timeout(4000)
+        page.wait_for_function(
+            "() => !!document.querySelector('.opus-module-author [data-bili-ip-kind=\"publish\"]')",
+            timeout=12000,
+        )
         page.evaluate('window.scrollTo(0, 800)')
         page.wait_for_timeout(2500)
         opus_info = page.evaluate("""() => {
-            const home = document.querySelector('.opus-module-author [data-bili-ip-kind="home"]')?.textContent?.trim() || null;
+            const pub = document.querySelector('.opus-module-author [data-bili-ip-kind="publish"]')?.textContent?.trim() || null;
+            const nameBadges = document.querySelectorAll('.opus-module-author__name ~ [data-bili-ip-kind], .opus-module-author [data-bili-ip-kind="home"]').length;
             const host = document.querySelector('bili-comments');
             const cBadges = [];
             for (const t of (host?.shadowRoot?.querySelectorAll('bili-comment-thread-renderer') || [])) {
@@ -498,42 +540,33 @@ def run_e2e():
                 const b = act?.shadowRoot?.querySelector('[data-bili-ip-kind="publish"]');
                 if (b) cBadges.push(b.textContent.trim());
             }
-            return { opusAuthorHome: home, opusCommentBadges: cBadges.slice(0, 5), count: cBadges.length };
+            return { opusPub: pub, nameBadges, opusCommentBadges: cBadges.slice(0, 5), count: cBadges.length };
         }""")
         print('  Opus info:', opus_info)
-        assert opus_info['opusAuthorHome'] and '主页IP' in opus_info['opusAuthorHome'], f'Expected Opus author Home IP, got {opus_info}'
-        assert opus_info['count'] >= 1, f'Expected Opus comment Publish IP badges, got {opus_info}'
+        assert opus_info['opusPub'] == 'IP属地：浙江', f'Expected Opus Publish IP IP属地：浙江, got {opus_info}'
+        assert opus_info['nameBadges'] == 0, f'Expected 0 author name badges on Opus, got {opus_info}'
+        assert opus_info['count'] >= 1 and all(t.startswith('IP属地：') for t in opus_info['opusCommentBadges']), f'Expected Opus comment IP属地 badges, got {opus_info}'
         page.screenshot(path=str(ARTIFACTS_DIR / '07_opus_page.png'))
 
         # ==========================================================
-        # 6. HOME PAGE + POPULAR PAGE (Video Cards Publish IP)
+        # 6. HOME PAGE: Navbar intact & ZERO clutter on video cards
         # ==========================================================
         print('[6] Testing Home Page (www.bilibili.com)...')
         page.goto('https://www.bilibili.com/', wait_until='domcontentloaded', timeout=30000)
         page.wait_for_function(
-            "() => document.querySelectorAll('.bili-video-card [data-bili-ip-kind=\"publish\"]').length >= 3",
+            "() => document.querySelectorAll('.bili-video-card').length >= 6",
             timeout=12000,
         )
-        page.wait_for_timeout(500)
+        page.wait_for_timeout(1500)
         assert_navbar_intact(page, 'Home page')
         home_cards = page.evaluate("""() => {
-            const badges = [...document.querySelectorAll('.bili-video-card [data-bili-ip-kind="publish"]')].map(e => e.textContent.trim());
-            return { count: badges.length, sample: badges.slice(0, 6) };
+            const cardCount = document.querySelectorAll('.bili-video-card').length;
+            const badges = [...document.querySelectorAll('.bili-video-card [data-bili-ip-kind]')].map(e => e.textContent.trim());
+            return { cardCount, badgeCount: badges.length };
         }""")
         print('  Home cards:', home_cards)
-        assert home_cards['count'] >= 3, f'Expected >=3 Home video cards with Publish IP, got {home_cards}'
+        assert home_cards['cardCount'] >= 6 and home_cards['badgeCount'] == 0, f'Expected 0 Home video card badges (App parity), got {home_cards}'
         page.screenshot(path=str(ARTIFACTS_DIR / '08_home_cards.png'))
-
-        print('[7] Testing Popular Page (www.bilibili.com/v/popular/all)...')
-        page.goto('https://www.bilibili.com/v/popular/all', wait_until='domcontentloaded', timeout=30000)
-        page.wait_for_timeout(4000)
-        pop_cards = page.evaluate("""() => {
-            const badges = [...document.querySelectorAll('.video-card [data-bili-ip-kind="publish"], .bili-video-card [data-bili-ip-kind="publish"]')].map(e => e.textContent.trim());
-            return { count: badges.length, sample: badges.slice(0, 6) };
-        }""")
-        print('  Popular cards:', pop_cards)
-        assert pop_cards['count'] >= 3, f'Expected >=3 Popular video cards with Publish IP, got {pop_cards}'
-        page.screenshot(path=str(ARTIFACTS_DIR / '09_popular_cards.png'))
 
         print('Page runtime errors:', page_errors)
         assert len(page_errors) == 0, f'Unexpected page errors: {page_errors}'

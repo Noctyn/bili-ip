@@ -14,7 +14,6 @@ import { initHoverCardModule } from './modules/hoverCard.js';
 import { initCommentsModule } from './modules/comments.js';
 import { initVideoModule } from './modules/video.js';
 import { initDynamicModule } from './modules/dynamic.js';
-import { initVideoCardsModule } from './modules/videoCards.js';
 
 // 1. Hook network at document-start before page scripts make initial API calls
 installInterceptor();
@@ -102,7 +101,6 @@ function bootstrapDom() {
     initCommentsModule(ctx),
     initVideoModule(ctx),
     initDynamicModule(ctx),
-    initVideoCardsModule(ctx),
   ];
 
   installSpaRouteHooks();

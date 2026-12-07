@@ -1,9 +1,8 @@
 /**
  * Comments module (`bili-comments` Shadow DOM + legacy `.reply-list`).
- * Displays Publish IP (评论发布时的 IP 属地) on top-level comments and sub-replies.
- * Optionally displays commenter Home IP if `enableCommentHomeIp` is enabled and access_key is configured.
+ * Displays comment Publish IP (`IP属地：XX`) next to `#pubdate` / `.reply-time`
+ * on top-level comments and sub-replies, matching Bilibili App.
  */
-import { fetchHomeIp } from '../core/api.js';
 import { getSettings } from '../core/gm.js';
 import { passiveStore } from '../core/interceptor.js';
 import { extractMidFromUrl, normalizeLocation } from '../core/location.js';
@@ -12,7 +11,6 @@ import { ensureShadowStyle } from '../ui/styles.js';
 
 const observedRoots = new WeakSet();
 const PUB_SLOT = 'comment-pub-ip';
-const HOME_SLOT = 'comment-home-ip';
 
 function getLitDataLocation(rendererEl) {
   const candidates = [rendererEl?.data, rendererEl?.__data, rendererEl?._data];
@@ -62,45 +60,6 @@ function extractRendererDomMeta(rendererEl) {
 export function initCommentsModule() {
   let scheduled = false;
 
-  const homeIpObserver =
-    typeof IntersectionObserver !== 'undefined'
-      ? new IntersectionObserver(
-          (entries) => {
-            for (const entry of entries) {
-              if (!entry.isIntersecting) continue;
-              const userInfo = entry.target;
-              homeIpObserver.unobserve(userInfo);
-              attachCommentHomeIp(userInfo);
-            }
-          },
-          { rootMargin: '120px' }
-        )
-      : null;
-
-  async function attachCommentHomeIp(userInfo) {
-    const settings = getSettings();
-    if (!settings.enableCommentHomeIp || !settings.accessKey) return;
-    const sr = userInfo.shadowRoot;
-    if (!sr) return;
-    const userNameEl = sr.querySelector('#user-name');
-    if (!userNameEl) return;
-    const mid =
-      userNameEl.getAttribute('data-user-profile-id') ||
-      extractMidFromUrl(userNameEl.querySelector('a')?.getAttribute('href') || '');
-    if (!mid) return;
-    const res = await fetchHomeIp(mid);
-    if (res.status === 'ok' && res.location) {
-      ensureShadowStyle(sr);
-      const badge = createIpBadge({
-        kind: 'home',
-        location: res.location,
-        compact: true,
-        tooltip: `评论者主页 IP（近期常用属地）：${res.location}`,
-      });
-      upsertBadge(userNameEl, HOME_SLOT, badge, { mode: 'after' });
-    }
-  }
-
   function processCommentRenderer(rendererEl) {
     const sr = rendererEl.shadowRoot;
     if (!sr) return;
@@ -127,23 +86,10 @@ export function initCommentsModule() {
           const badge = createIpBadge({
             kind: 'publish',
             location: loc,
-            compact: true,
-            tooltip: `评论发布 IP（发送该评论时的属地）：${loc}`,
+            surface: 'inline',
+            tooltip: `IP属地：${loc}`,
           });
           upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after' });
-        }
-      }
-    }
-
-    const settings = getSettings();
-    if (settings.enableCommentHomeIp && settings.accessKey) {
-      const userInfo = sr.querySelector('bili-comment-user-info');
-      if (userInfo && userInfo.shadowRoot) {
-        observeRoot(userInfo.shadowRoot);
-        if (!userInfo.dataset.biliIpObserved) {
-          userInfo.dataset.biliIpObserved = '1';
-          if (homeIpObserver) homeIpObserver.observe(userInfo);
-          else attachCommentHomeIp(userInfo);
         }
       }
     }
@@ -195,8 +141,8 @@ export function initCommentsModule() {
         const badge = createIpBadge({
           kind: 'publish',
           location: loc,
-          compact: true,
-          tooltip: `评论发布 IP（发送该评论时的属地）：${loc}`,
+          surface: 'inline',
+          tooltip: `IP属地：${loc}`,
         });
         upsertBadge(timeEl, PUB_SLOT, badge, { mode: 'after' });
       }
