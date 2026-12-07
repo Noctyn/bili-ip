@@ -1,0 +1,6 @@
+.env
+*.apk
+node_modules/
+test-artifacts/
+*.png
+.patchright-cli/

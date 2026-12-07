@@ -1,0 +1,12 @@
+{
+  "name": "bili-ip",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Tampermonkey userscript for displaying Home IP and Publish IP across Bilibili Web components",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test tests/unit.test.mjs",
+    "test:e2e": "python tests/e2e_patchright.py"
+  }
+}
