@@ -59,6 +59,7 @@ export function initVideoModule({ openSettings }) {
       kind: 'publish',
       location: loc,
       compact: true,
+      surface: 'card-meta',
       tooltip: `视频发布 IP（投稿时的属地）：${loc}`,
     });
     badge.style.marginLeft = '0';
@@ -195,6 +196,7 @@ export function initVideoModule({ openSettings }) {
             kind: 'publish',
             location: passiveLoc,
             compact: true,
+            surface: 'card-meta',
             tooltip: `视频发布 IP（投稿时的属地）：${passiveLoc}`,
           });
           badge.style.marginLeft = '0';

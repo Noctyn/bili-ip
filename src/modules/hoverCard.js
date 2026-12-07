@@ -4,7 +4,8 @@
  * 1. `<bili-user-profile>` Web Component (comments / new UI) with open Shadow DOM
  * 2. `.bili-user-profile` / `.bili-user-profile-view` (t.bilibili.com / dynamic / legacy)
  *
- * Strictly displays Home IP (`主页IP · <loc>`), or clickable `主页IP · 需授权` when access_key is missing.
+ * Injects a dedicated metadata row (`surface: 'card-row'`) inside the card body
+ * rather than crowding the username/VIP header line.
  */
 import { fetchHomeIp } from '../core/api.js';
 import { getSettings } from '../core/gm.js';
@@ -28,8 +29,8 @@ export function initHoverCardModule({ openSettings }) {
     }
 
     const settings = getSettings();
-    const anchor = sr.querySelector('#content') || sr.querySelector('#title');
-    if (!anchor) return;
+    const contentEl = sr.querySelector('#content');
+    if (!contentEl) return;
 
     if (!settings.enableHoverCard) {
       removeBadge(sr, HOVER_SLOT);
@@ -47,34 +48,29 @@ export function initHoverCardModule({ openSettings }) {
     el.dataset.biliIpKey = reqKey;
 
     const res = await fetchHomeIp(mid);
-    // Re-check card wasn't recycled to a different mid while fetching
     const curLink = sr.querySelector('a#avatar[href*="space.bilibili.com/"], a[href*="space.bilibili.com/"]');
     const curMid = extractMidFromUrl(curLink?.getAttribute('href') || '') || mid;
     if (curMid !== mid) return;
 
-    const target = sr.querySelector('#stats') || sr.querySelector('#title');
-    if (!target) return;
+    const curContent = sr.querySelector('#content');
+    if (!curContent) return;
 
     if (res.status === 'ok' && res.location) {
       const badge = createIpBadge({
         kind: 'home',
         location: res.location,
-        compact: true,
+        surface: 'card-row',
         tooltip: `主页 IP（账号近期常用属地）：${res.location}`,
       });
-      badge.style.marginLeft = '0';
-      badge.style.marginTop = '4px';
-      upsertBadge(target, HOVER_SLOT, badge, { mode: 'after' });
+      upsertBadge(curContent, HOVER_SLOT, badge);
     } else if (res.status === 'no_auth' || res.status === 'auth_invalid') {
       const badge = createIpBadge({
         kind: 'auth',
-        compact: true,
+        surface: 'card-row',
         tooltip: '查看主页 IP 需要授权 access_key，点击扫码或配置',
         onClick: openSettings,
       });
-      badge.style.marginLeft = '0';
-      badge.style.marginTop = '4px';
-      upsertBadge(target, HOVER_SLOT, badge, { mode: 'after' });
+      upsertBadge(curContent, HOVER_SLOT, badge);
     } else {
       removeBadge(sr, HOVER_SLOT);
     }
@@ -82,8 +78,8 @@ export function initHoverCardModule({ openSettings }) {
 
   async function updateClassicProfileCard(cardEl) {
     const settings = getSettings();
-    const header = cardEl.querySelector('.bili-user-profile-view__info__header');
-    if (!header) return;
+    const infoEl = cardEl.querySelector('.bili-user-profile-view__info');
+    if (!infoEl) return;
 
     if (!settings.enableHoverCard) {
       removeBadge(cardEl, HOVER_SLOT);
@@ -107,25 +103,34 @@ export function initHoverCardModule({ openSettings }) {
     const curMid = extractMidFromUrl(curLink?.getAttribute('href') || '') || mid;
     if (curMid !== mid) return;
 
-    const curHeader = cardEl.querySelector('.bili-user-profile-view__info__header');
-    if (!curHeader) return;
+    const curInfo = cardEl.querySelector('.bili-user-profile-view__info');
+    if (!curInfo) return;
+    const footerEl = curInfo.querySelector('.bili-user-profile-view__info__footer');
 
     if (res.status === 'ok' && res.location) {
       const badge = createIpBadge({
         kind: 'home',
         location: res.location,
-        compact: true,
+        surface: 'card-row',
         tooltip: `主页 IP（账号近期常用属地）：${res.location}`,
       });
-      upsertBadge(curHeader, HOVER_SLOT, badge, { extraClass: 'bili-ip-hover-slot' });
+      if (footerEl) {
+        upsertBadge(footerEl, HOVER_SLOT, badge, { mode: 'before' });
+      } else {
+        upsertBadge(curInfo, HOVER_SLOT, badge);
+      }
     } else if (res.status === 'no_auth' || res.status === 'auth_invalid') {
       const badge = createIpBadge({
         kind: 'auth',
-        compact: true,
+        surface: 'card-row',
         tooltip: '查看主页 IP 需要授权 access_key，点击扫码或配置',
         onClick: openSettings,
       });
-      upsertBadge(curHeader, HOVER_SLOT, badge, { extraClass: 'bili-ip-hover-slot' });
+      if (footerEl) {
+        upsertBadge(footerEl, HOVER_SLOT, badge, { mode: 'before' });
+      } else {
+        upsertBadge(curInfo, HOVER_SLOT, badge);
+      }
     } else {
       removeBadge(cardEl, HOVER_SLOT);
     }

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Bilibili IP 属地增强显示 (区分主页IP与发布IP)
 // @namespace    https://github.com/bili-ip/bili-ip
-// @version      1.0.0
+// @version      1.1.0
 // @description  为 B 站网页版主页、悬浮卡片、视频详情/推荐卡片、评论区、动态与专栏显示 IP 属地，并严格区分「主页 IP（账号近期常用属地）」与「发布 IP（内容发布时的属地）」
 // @author       bili-ip
 // @match        https://www.bilibili.com/*
@@ -691,7 +691,7 @@
 
   // --- src/ui/styles.js ---
   /**
-   * Shared CSS styles for Home IP vs Publish IP badges and Shadow DOM injection.
+   * Native Bilibili-inspired UI styles for Home IP vs Publish IP badges and Shadow DOM injection.
    */
   const BILI_IP_BADGE_CSS = `
   .bili-ip-badge {
@@ -699,19 +699,20 @@
     align-items: center;
     align-self: flex-start;
     width: fit-content;
-    gap: 3px;
-    padding: 1px 6px;
+    gap: 4px;
+    padding: 0 6px;
     margin-left: 6px;
     border-radius: 4px;
-    font-size: 11px;
-    font-weight: 500;
-    line-height: 16px;
-    letter-spacing: 0.01em;
+    font-size: 11.5px;
+    font-weight: 400;
+    line-height: 17px;
+    letter-spacing: 0;
     vertical-align: middle;
     white-space: nowrap;
     user-select: none;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-    transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+    flex-shrink: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
   }
 
   .bili-ip-badge__icon {
@@ -721,36 +722,139 @@
     display: inline-block;
   }
 
+  /* 1. Home IP (账号近期常用属地) - subtle Bilibili blue micro-tag */
   .bili-ip-badge--home {
-    color: #0b6bcb;
-    background-color: rgba(0, 174, 236, 0.10);
-    border: 1px solid rgba(0, 174, 236, 0.28);
+    color: #008ac5;
+    background-color: rgba(0, 174, 236, 0.09);
+    border: 1px solid rgba(0, 174, 236, 0.18);
+    font-weight: 500;
   }
 
+  .bili-ip-badge--home .bili-ip-badge__icon {
+    color: #00aeec;
+  }
+
+  /* 2. Publish IP (内容发布时的属地) - native borderless inline metadata */
   .bili-ip-badge--publish {
-    color: #b45309;
-    background-color: rgba(245, 158, 11, 0.11);
-    border: 1px solid rgba(245, 158, 11, 0.30);
+    color: var(--text3, #9499a0);
+    background-color: transparent;
+    border: none;
+    padding: 0 3px;
+    font-size: 12px;
+    line-height: 18px;
   }
 
+  .bili-ip-badge--publish .bili-ip-badge__icon {
+    color: #e08938;
+  }
+
+  .bili-ip-badge--publish:hover {
+    background-color: rgba(148, 153, 160, 0.10);
+    color: var(--text2, #61666d);
+  }
+
+  /* 3. Auth prompt - subtle ghost chip */
   .bili-ip-badge--auth {
-    color: #61666d;
-    background-color: rgba(148, 153, 160, 0.08);
-    border: 1px dashed rgba(148, 153, 160, 0.45);
+    color: var(--text3, #9499a0);
+    background-color: transparent;
+    border: 1px dashed rgba(148, 153, 160, 0.36);
     cursor: pointer;
   }
 
   .bili-ip-badge--auth:hover {
     color: #00aeec;
     border-color: rgba(0, 174, 236, 0.55);
-    background-color: rgba(0, 174, 236, 0.10);
+    background-color: rgba(0, 174, 236, 0.08);
   }
 
+  /* Surface: Space Banner frosted glass pill */
+  .bili-ip-badge--banner.bili-ip-badge--home {
+    background: rgba(0, 0, 0, 0.38);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    color: rgba(255, 255, 255, 0.94);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    padding: 1px 7px;
+    font-size: 12px;
+    line-height: 18px;
+  }
+
+  .bili-ip-badge--banner.bili-ip-badge--home .bili-ip-badge__icon {
+    color: #23ade5;
+  }
+
+  .bili-ip-badge--banner.bili-ip-badge--auth {
+    background: rgba(0, 0, 0, 0.28);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    color: rgba(255, 255, 255, 0.85);
+    border: 1px dashed rgba(255, 255, 255, 0.34);
+    padding: 1px 7px;
+    font-size: 12px;
+    line-height: 18px;
+  }
+
+  .bili-ip-badge--banner.bili-ip-badge--auth:hover {
+    background: rgba(0, 174, 236, 0.24);
+    border-color: rgba(35, 173, 229, 0.72);
+    color: #ffffff;
+  }
+
+  /* Surface: Hover Card dedicated metadata row */
+  .bili-ip-badge--card-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    margin: 6px 0 2px 0;
+    padding: 0;
+    background: transparent;
+    border: none;
+    font-size: 12px;
+    line-height: 18px;
+    font-weight: 400;
+    color: var(--text2, #61666d);
+  }
+
+  .bili-ip-badge--card-row.bili-ip-badge--home .bili-ip-badge__icon {
+    color: #00aeec;
+  }
+
+  .bili-ip-badge--card-row.bili-ip-badge--auth {
+    color: var(--text3, #9499a0);
+    border: none;
+    background: transparent;
+    padding: 0;
+  }
+
+  .bili-ip-badge--card-row.bili-ip-badge--auth:hover {
+    color: #00aeec;
+    background: transparent;
+  }
+
+  /* Surface: Video Card muted footer metadata */
+  .bili-ip-badge--card-meta {
+    background: transparent;
+    border: none;
+    padding: 0;
+    font-size: 12px;
+    line-height: 16px;
+    color: var(--text3, #9499a0);
+  }
+
+  .bili-ip-badge--card-meta:hover {
+    background: transparent;
+    color: var(--text2, #61666d);
+  }
+
+  /* Compact modifier */
   .bili-ip-badge--compact {
+    font-size: 11.5px;
+    line-height: 16px;
+  }
+
+  .bili-ip-badge--home.bili-ip-badge--compact {
     padding: 0 5px;
-    margin-left: 4px;
-    font-size: 10.5px;
-    line-height: 15px;
+    margin-left: 5px;
   }
 
   .bili-ip-card-row {
@@ -764,13 +868,6 @@
     display: inline-flex;
     align-items: center;
     margin-left: 8px;
-  }
-
-  .bili-ip-hover-slot {
-    display: inline-flex;
-    align-items: center;
-    margin-left: 6px;
-    vertical-align: middle;
   }
 
   /* Keep dynamic author name + Home IP badge on a single horizontal line */
@@ -794,40 +891,59 @@
   }
 
   /* Dark theme support */
-  html.night-mode .bili-ip-badge--home,
-  html[data-theme="dark"] .bili-ip-badge--home,
-  :host([dark]) .bili-ip-badge--home {
-    color: #56c6f5;
-    background-color: rgba(0, 174, 236, 0.16);
-    border-color: rgba(0, 174, 236, 0.36);
+  html.night-mode .bili-ip-badge--home:not(.bili-ip-badge--banner):not(.bili-ip-badge--card-row),
+  html[data-theme="dark"] .bili-ip-badge--home:not(.bili-ip-badge--banner):not(.bili-ip-badge--card-row),
+  html.bili_dark .bili-ip-badge--home:not(.bili-ip-badge--banner):not(.bili-ip-badge--card-row),
+  :host([dark]) .bili-ip-badge--home:not(.bili-ip-badge--banner):not(.bili-ip-badge--card-row) {
+    color: #5bc6f5;
+    background-color: rgba(0, 174, 236, 0.14);
+    border-color: rgba(0, 174, 236, 0.24);
   }
 
   html.night-mode .bili-ip-badge--publish,
   html[data-theme="dark"] .bili-ip-badge--publish,
+  html.bili_dark .bili-ip-badge--publish,
   :host([dark]) .bili-ip-badge--publish {
-    color: #fbbf24;
-    background-color: rgba(245, 158, 11, 0.16);
-    border-color: rgba(245, 158, 11, 0.36);
+    color: var(--text3, #8d9299);
   }
 
-  html.night-mode .bili-ip-badge--auth,
-  html[data-theme="dark"] .bili-ip-badge--auth,
-  :host([dark]) .bili-ip-badge--auth {
-    color: #a2a7ae;
-    background-color: rgba(255, 255, 255, 0.06);
-    border-color: rgba(255, 255, 255, 0.22);
+  html.night-mode .bili-ip-badge--publish .bili-ip-badge__icon,
+  html[data-theme="dark"] .bili-ip-badge--publish .bili-ip-badge__icon,
+  html.bili_dark .bili-ip-badge--publish .bili-ip-badge__icon,
+  :host([dark]) .bili-ip-badge--publish .bili-ip-badge__icon {
+    color: #e6a25c;
+  }
+
+  html.night-mode .bili-ip-badge--publish:hover,
+  html[data-theme="dark"] .bili-ip-badge--publish:hover,
+  html.bili_dark .bili-ip-badge--publish:hover,
+  :host([dark]) .bili-ip-badge--publish:hover {
+    background-color: rgba(255, 255, 255, 0.07);
+    color: var(--text2, #c9cdd4);
+  }
+
+  html.night-mode .bili-ip-badge--card-row,
+  html[data-theme="dark"] .bili-ip-badge--card-row,
+  html.bili_dark .bili-ip-badge--card-row,
+  :host([dark]) .bili-ip-badge--card-row {
+    color: var(--text2, #a2a7ae);
   }
 
   @media (prefers-color-scheme: dark) {
-    .bili-ip-badge--home {
-      color: #56c6f5;
-      background-color: rgba(0, 174, 236, 0.16);
-      border-color: rgba(0, 174, 236, 0.36);
+    .bili-ip-badge--home:not(.bili-ip-badge--banner):not(.bili-ip-badge--card-row) {
+      color: #5bc6f5;
+      background-color: rgba(0, 174, 236, 0.14);
+      border-color: rgba(0, 174, 236, 0.24);
     }
-    .bili-ip-badge--publish {
-      color: #fbbf24;
-      background-color: rgba(245, 158, 11, 0.16);
-      border-color: rgba(245, 158, 11, 0.36);
+    .bili-ip-badge--publish .bili-ip-badge__icon {
+      color: #e6a25c;
+    }
+    .bili-ip-badge--publish:hover {
+      background-color: rgba(255, 255, 255, 0.07);
+      color: var(--text2, #c9cdd4);
+    }
+    .bili-ip-badge--card-row {
+      color: var(--text2, #a2a7ae);
     }
   }
   `;
@@ -2046,39 +2162,85 @@
   // --- src/ui/settingsModal.js ---
   /**
    * Shadow-DOM-isolated Settings & TV QR Authorization Modal.
-   * Lets users configure module toggles, scan TV QR code to get `access_key`,
-   * or manually paste & verify `access_key`, and clear cached IP entries.
+   * Adapts to Bilibili light/dark theme, uses native Bilibili #00aeec toggle switches,
+   * and keeps the QR canvas crisp on a high-contrast white padded card.
    */
 
   const MODAL_HOST_ID = 'bili-ip-settings-modal-host';
 
+  function isBiliDarkTheme() {
+    const html = document.documentElement;
+    if (
+      html.classList.contains('night-mode') ||
+      html.classList.contains('bili_dark') ||
+      html.getAttribute('data-theme') === 'dark'
+    ) {
+      return true;
+    }
+    try {
+      const bg = getComputedStyle(document.body).backgroundColor;
+      const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+      if (m) {
+        const lum = 0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3];
+        if (lum < 90) return true;
+      }
+    } catch {
+      // ignore
+    }
+    return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+  }
+
   const MODAL_CSS = `
   :host {
     all: initial;
-    color-scheme: light;
-    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   }
   .backdrop {
+    --bg: #ffffff;
+    --bg-soft: #f6f7f8;
+    --bg-card: #fafafa;
+    --bg-input: #ffffff;
+    --text1: #18191c;
+    --text2: #61666d;
+    --text3: #9499a0;
+    --line: #e3e5e7;
+    --border-input: #c9ccd0;
+    --brand: #00aeec;
+    --brand-hover: #009bd4;
+    --switch-off: #cfd3d8;
     position: fixed;
     inset: 0;
     z-index: 2147483640;
-    background: rgba(0, 0, 0, 0.55);
-    backdrop-filter: blur(2px);
+    background: rgba(0, 0, 0, 0.56);
+    backdrop-filter: blur(3px);
     display: flex;
     align-items: center;
     justify-content: center;
     padding: 16px;
   }
+  .backdrop[data-theme="dark"] {
+    --bg: #1f2023;
+    --bg-soft: #292b2f;
+    --bg-card: #25272b;
+    --bg-input: #18191c;
+    --text1: #e7e9eb;
+    --text2: #a2a7ae;
+    --text3: #7f848c;
+    --line: #34373c;
+    --border-input: #42464d;
+    --switch-off: #4a4e56;
+  }
   .panel {
-    width: 460px;
+    width: 468px;
     max-width: 96vw;
     max-height: 90vh;
     overflow-y: auto;
-    background: #ffffff;
-    color: #18191c;
+    background: var(--bg);
+    color: var(--text1);
+    border: 1px solid var(--line);
     border-radius: 12px;
-    box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24);
-    padding: 20px 22px;
+    box-shadow: 0 20px 54px rgba(0, 0, 0, 0.32);
+    padding: 18px 22px;
     box-sizing: border-box;
   }
   .header {
@@ -2087,12 +2249,13 @@
     justify-content: space-between;
     margin-bottom: 14px;
     padding-bottom: 10px;
-    border-bottom: 1px solid #e3e5e7;
+    border-bottom: 1px solid var(--line);
   }
   .title {
-    font-size: 16px;
+    font-size: 15px;
     font-weight: 600;
     margin: 0;
+    color: var(--text1);
   }
   .close-btn {
     border: none;
@@ -2100,58 +2263,82 @@
     font-size: 20px;
     line-height: 1;
     cursor: pointer;
-    color: #61666d;
+    color: var(--text2);
     padding: 4px 8px;
     border-radius: 6px;
   }
   .close-btn:hover {
-    background: #f1f2f3;
-    color: #18191c;
+    background: var(--bg-soft);
+    color: var(--text1);
   }
   .section {
     margin-bottom: 16px;
   }
   .section-title {
-    font-size: 13px;
+    font-size: 12.5px;
     font-weight: 600;
-    color: #61666d;
+    color: var(--text2);
     margin: 0 0 8px 0;
   }
   .legend {
-    display: flex;
-    gap: 10px;
-    flex-wrap: wrap;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 8px 10px;
+    align-items: center;
     font-size: 12px;
-    background: #f6f7f8;
+    color: var(--text2);
+    background: var(--bg-soft);
     padding: 10px 12px;
     border-radius: 8px;
     margin-bottom: 14px;
   }
   .pill-home {
-    color: #0b6bcb;
-    background: rgba(0, 174, 236, 0.12);
-    border: 1px solid rgba(0, 174, 236, 0.35);
-    padding: 1px 6px;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    color: #008ac5;
+    background: rgba(0, 174, 236, 0.11);
+    border: 1px solid rgba(0, 174, 236, 0.22);
+    padding: 0 6px;
+    line-height: 18px;
     border-radius: 4px;
+    font-size: 11.5px;
     font-weight: 500;
+    width: fit-content;
+  }
+  .backdrop[data-theme="dark"] .pill-home {
+    color: #5bc6f5;
+    background: rgba(0, 174, 236, 0.15);
+    border-color: rgba(0, 174, 236, 0.28);
   }
   .pill-pub {
-    color: #b45309;
-    background: rgba(245, 158, 11, 0.12);
-    border: 1px solid rgba(245, 158, 11, 0.35);
-    padding: 1px 6px;
-    border-radius: 4px;
-    font-weight: 500;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    color: var(--text2);
+    padding: 0 4px;
+    line-height: 18px;
+    font-size: 12px;
+    width: fit-content;
+  }
+  .pill-pub-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #e08938;
+    display: inline-block;
   }
   .auth-box {
-    border: 1px solid #e3e5e7;
+    border: 1px solid var(--line);
     border-radius: 8px;
     padding: 12px;
-    background: #fafafa;
+    background: var(--bg-card);
   }
   .auth-status {
-    font-size: 12.5px;
+    font-size: 12px;
+    color: var(--text2);
     margin-bottom: 10px;
+    line-height: 1.5;
   }
   .row {
     display: flex;
@@ -2161,39 +2348,44 @@
   }
   input[type="text"] {
     flex: 1;
-    min-width: 180px;
+    min-width: 170px;
     padding: 7px 10px;
-    border: 1px solid #c9ccd0;
+    border: 1px solid var(--border-input);
     border-radius: 6px;
-    background: #ffffff;
-    color: #18191c;
+    background: var(--bg-input);
+    color: var(--text1);
     font-size: 12.5px;
     outline: none;
     box-sizing: border-box;
   }
+  input[type="text"]::placeholder {
+    color: var(--text3);
+  }
   input[type="text"]:focus {
-    border-color: #00aeec;
+    border-color: var(--brand);
   }
   .btn {
     padding: 7px 12px;
     border-radius: 6px;
-    border: 1px solid #c9ccd0;
-    background: #ffffff;
-    color: #18191c;
+    border: 1px solid var(--border-input);
+    background: var(--bg-input);
+    color: var(--text1);
     font-size: 12.5px;
     cursor: pointer;
     font-weight: 500;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
   }
   .btn:hover {
-    background: #f1f2f3;
+    background: var(--bg-soft);
   }
   .btn-primary {
-    background: #00aeec;
-    border-color: #00aeec;
+    background: var(--brand);
+    border-color: var(--brand);
     color: #ffffff;
   }
   .btn-primary:hover {
-    background: #009bd4;
+    background: var(--brand-hover);
+    border-color: var(--brand-hover);
   }
   .qr-wrap {
     margin-top: 12px;
@@ -2201,9 +2393,9 @@
     flex-direction: column;
     align-items: center;
     gap: 8px;
-    padding: 12px;
+    padding: 14px;
     background: #ffffff;
-    border: 1px solid #e3e5e7;
+    border: 1px solid var(--line);
     border-radius: 8px;
   }
   .qr-msg {
@@ -2214,19 +2406,61 @@
   .toggle-list {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 8px 12px;
+    gap: 10px 14px;
   }
   .toggle-item {
     display: flex;
     align-items: center;
-    gap: 6px;
+    justify-content: space-between;
+    gap: 8px;
     font-size: 12.5px;
+    color: var(--text1);
     cursor: pointer;
+    padding: 6px 10px;
+    border-radius: 8px;
+    background: var(--bg-soft);
+  }
+  .switch {
+    position: relative;
+    width: 32px;
+    height: 18px;
+    flex-shrink: 0;
+  }
+  .switch input {
+    opacity: 0;
+    width: 0;
+    height: 0;
+    position: absolute;
+  }
+  .slider {
+    position: absolute;
+    inset: 0;
+    border-radius: 999px;
+    background: var(--switch-off);
+    transition: background-color 0.18s ease;
+  }
+  .slider::before {
+    content: "";
+    position: absolute;
+    left: 2px;
+    top: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #ffffff;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+    transition: transform 0.18s ease;
+  }
+  .switch input:checked + .slider {
+    background: var(--brand);
+  }
+  .switch input:checked + .slider::before {
+    transform: translateX(14px);
   }
   .msg-line {
     margin-top: 8px;
     font-size: 12px;
-    color: #0b6bcb;
+    color: var(--brand);
     min-height: 16px;
   }
   .footer {
@@ -2235,9 +2469,9 @@
     align-items: center;
     margin-top: 14px;
     padding-top: 10px;
-    border-top: 1px solid #e3e5e7;
+    border-top: 1px solid var(--line);
     font-size: 12px;
-    color: #9499a0;
+    color: var(--text3);
   }
   `;
 
@@ -2271,6 +2505,7 @@
 
     const backdrop = document.createElement('div');
     backdrop.className = 'backdrop';
+    backdrop.setAttribute('data-theme', isBiliDarkTheme() ? 'dark' : 'light');
     const panel = document.createElement('div');
     panel.className = 'panel';
     backdrop.appendChild(panel);
@@ -2302,12 +2537,16 @@
     pHome.className = 'pill-home';
     pHome.textContent = '主页IP · 地区';
     const tHome = document.createElement('span');
-    tHome.textContent = '账号近期常用属地（需 access_key）';
+    tHome.textContent = '账号近期常用属地（需扫码授权 access_key）';
     const pPub = document.createElement('span');
     pPub.className = 'pill-pub';
-    pPub.textContent = '发布IP · 地区';
+    const pubDot = document.createElement('span');
+    pubDot.className = 'pill-pub-dot';
+    const pubText = document.createElement('span');
+    pubText.textContent = '发布IP · 地区';
+    pPub.append(pubDot, pubText);
     const tPub = document.createElement('span');
-    tPub.textContent = '视频/评论/动态发布时属地（二者严格区分）';
+    tPub.textContent = '视频/评论/动态发布时属地（免授权，二者严格区分）';
     legend.append(pHome, tHome, pPub, tPub);
     panel.appendChild(legend);
 
@@ -2454,15 +2693,20 @@
       ['enableSpace', '个人主页头部（主页IP）'],
       ['enableHoverCard', '用户名片悬浮卡（主页IP）'],
       ['enableComments', '评论区（发布IP）'],
-      ['enableCommentHomeIp', '评论区附加主页IP（耗请求）'],
-      ['enableVideoDetail', '视频详情页（发布IP/主页IP）'],
-      ['enableVideoCards', '首页/推荐/排行视频卡片（发布IP）'],
-      ['enableDynamic', '动态页与专栏（发布IP/主页IP）'],
+      ['enableCommentHomeIp', '评论区附加主页IP'],
+      ['enableVideoDetail', '视频详情页（发布/主页）'],
+      ['enableVideoCards', '视频卡片列表（发布IP）'],
+      ['enableDynamic', '动态页与专栏（发布/主页）'],
     ];
 
     for (const [key, labelText] of toggles) {
       const lbl = document.createElement('label');
       lbl.className = 'toggle-item';
+      const span = document.createElement('span');
+      span.textContent = labelText;
+
+      const sw = document.createElement('span');
+      sw.className = 'switch';
       const cb = document.createElement('input');
       cb.type = 'checkbox';
       cb.checked = !!s[key];
@@ -2470,9 +2714,11 @@
         saveSettings({ [key]: cb.checked });
         if (opts.onChanged) opts.onChanged();
       });
-      const span = document.createElement('span');
-      span.textContent = labelText;
-      lbl.append(cb, span);
+      const slider = document.createElement('span');
+      slider.className = 'slider';
+      sw.append(cb, slider);
+
+      lbl.append(span, sw);
       togList.appendChild(lbl);
     }
     togSec.append(togTitle, togList);
@@ -2490,7 +2736,7 @@
       if (opts.onChanged) opts.onChanged();
     });
     const ver = document.createElement('span');
-    ver.textContent = 'bili-ip v1.0.0';
+    ver.textContent = 'bili-ip v1.1.0';
     footer.append(cacheBtn, ver);
     panel.appendChild(footer);
 
@@ -2522,7 +2768,7 @@
         'M8 1.6L1.7 6.8a.6.6 0 0 0 .38 1.06H3.3v5.44c0 .44.36.8.8.8h2.5v-3.8c0-.33.27-.6.6-.6h1.6c.33 0 .6.27.6.6v3.8h2.5c.44 0 .8-.36.8-.8V7.86h1.22a.6.6 0 0 0 .38-1.06L8 1.6z'
       );
     } else if (kind === 'auth') {
-      // Key/lock icon for auth prompt
+      // Key icon for auth prompt
       path.setAttribute(
         'd',
         'M10.5 2a3.5 3.5 0 0 0-3.34 4.54L2.4 11.3a.6.6 0 0 0-.17.42V13.6c0 .33.27.6.6.6h1.88a.6.6 0 0 0 .6-.6v-.9h.9a.6.6 0 0 0 .6-.6v-.9h.75l1.4-1.4A3.5 3.5 0 1 0 10.5 2zm.75 2.25a1 1 0 1 1 0 2 1 1 0 0 1 0-2z'
@@ -2545,13 +2791,24 @@
    *   location?: string,
    *   tooltip?: string,
    *   compact?: boolean,
+   *   surface?: 'default' | 'banner' | 'card-row' | 'card-meta',
    *   onClick?: (e: MouseEvent) => void,
    * }} opts
    * @returns {HTMLSpanElement}
    */
-  function createIpBadge({ kind, location = '', tooltip = '', compact = false, onClick }) {
+  function createIpBadge({
+    kind,
+    location = '',
+    tooltip = '',
+    compact = false,
+    surface = 'default',
+    onClick,
+  }) {
     const el = document.createElement('span');
-    el.className = `bili-ip-badge bili-ip-badge--${kind}${compact ? ' bili-ip-badge--compact' : ''}`;
+    const classes = ['bili-ip-badge', `bili-ip-badge--${kind}`];
+    if (compact) classes.push('bili-ip-badge--compact');
+    if (surface && surface !== 'default') classes.push(`bili-ip-badge--${surface}`);
+    el.className = classes.join(' ');
     el.setAttribute('data-bili-ip-kind', kind);
 
     el.appendChild(createIconSvg(kind));
@@ -2564,7 +2821,7 @@
       label.textContent = `发布IP · ${location}`;
       el.title = tooltip || `发布 IP（内容发布时的属地）：${location}`;
     } else {
-      label.textContent = '主页IP · 需授权';
+      label.textContent = surface === 'card-row' ? '主页IP · 点击扫码授权' : '主页IP · 需授权';
       el.title = tooltip || '查看「主页 IP」需要授权 access_key，点击扫码或配置';
     }
     el.appendChild(label);
@@ -2581,11 +2838,11 @@
   }
 
   /**
-   * Insert or update a badge inside `anchorOrContainer` without creating duplicates.
+   * Insert or update a badge inside `parent` without creating duplicates.
    * @param {Element} parent
    * @param {string} slotKey
    * @param {HTMLElement} badgeEl
-   * @param {{ mode?: 'append' | 'after', refEl?: Element | null, extraClass?: string }} [opts]
+   * @param {{ mode?: 'append' | 'after' | 'before', refEl?: Element | null, extraClass?: string }} [opts]
    */
   function upsertBadge(parent, slotKey, badgeEl, opts = {}) {
     if (!parent) return;
@@ -2599,7 +2856,10 @@
       badgeEl.classList.add(opts.extraClass);
     }
 
-    const searchRoot = opts.mode === 'after' && parent.parentNode ? parent.parentNode : parent;
+    const searchRoot =
+      (opts.mode === 'after' || opts.mode === 'before') && parent.parentNode
+        ? parent.parentNode
+        : parent;
     const existing = searchRoot.querySelector(`[data-bili-ip-slot="${slotKey}"]`);
     if (existing) {
       if (
@@ -2616,6 +2876,11 @@
       const ref = opts.refEl || parent;
       if (ref.parentNode) {
         ref.parentNode.insertBefore(badgeEl, ref.nextSibling);
+      }
+    } else if (opts.mode === 'before') {
+      const ref = opts.refEl || parent;
+      if (ref.parentNode) {
+        ref.parentNode.insertBefore(badgeEl, ref);
       }
     } else {
       parent.appendChild(badgeEl);
@@ -2690,6 +2955,7 @@
         const badge = createIpBadge({
           kind: 'home',
           location: res.location,
+          surface: 'banner',
           tooltip: `主页 IP（账号近期常用属地）：${res.location}`,
         });
         upsertBadge(curAnchor.container, SLOT_KEY, badge, {
@@ -2699,6 +2965,7 @@
       } else if (res.status === 'no_auth' || res.status === 'auth_invalid') {
         const badge = createIpBadge({
           kind: 'auth',
+          surface: 'banner',
           tooltip:
             res.status === 'auth_invalid'
               ? 'access_key 已失效或权限不足，点击重新扫码授权'
@@ -2722,7 +2989,8 @@
    * 1. `<bili-user-profile>` Web Component (comments / new UI) with open Shadow DOM
    * 2. `.bili-user-profile` / `.bili-user-profile-view` (t.bilibili.com / dynamic / legacy)
    *
-   * Strictly displays Home IP (`主页IP · <loc>`), or clickable `主页IP · 需授权` when access_key is missing.
+   * Injects a dedicated metadata row (`surface: 'card-row'`) inside the card body
+   * rather than crowding the username/VIP header line.
    */
 
   const HOVER_SLOT = 'hover-home-ip';
@@ -2739,8 +3007,8 @@
       }
 
       const settings = getSettings();
-      const anchor = sr.querySelector('#content') || sr.querySelector('#title');
-      if (!anchor) return;
+      const contentEl = sr.querySelector('#content');
+      if (!contentEl) return;
 
       if (!settings.enableHoverCard) {
         removeBadge(sr, HOVER_SLOT);
@@ -2758,34 +3026,29 @@
       el.dataset.biliIpKey = reqKey;
 
       const res = await fetchHomeIp(mid);
-      // Re-check card wasn't recycled to a different mid while fetching
       const curLink = sr.querySelector('a#avatar[href*="space.bilibili.com/"], a[href*="space.bilibili.com/"]');
       const curMid = extractMidFromUrl(curLink?.getAttribute('href') || '') || mid;
       if (curMid !== mid) return;
 
-      const target = sr.querySelector('#stats') || sr.querySelector('#title');
-      if (!target) return;
+      const curContent = sr.querySelector('#content');
+      if (!curContent) return;
 
       if (res.status === 'ok' && res.location) {
         const badge = createIpBadge({
           kind: 'home',
           location: res.location,
-          compact: true,
+          surface: 'card-row',
           tooltip: `主页 IP（账号近期常用属地）：${res.location}`,
         });
-        badge.style.marginLeft = '0';
-        badge.style.marginTop = '4px';
-        upsertBadge(target, HOVER_SLOT, badge, { mode: 'after' });
+        upsertBadge(curContent, HOVER_SLOT, badge);
       } else if (res.status === 'no_auth' || res.status === 'auth_invalid') {
         const badge = createIpBadge({
           kind: 'auth',
-          compact: true,
+          surface: 'card-row',
           tooltip: '查看主页 IP 需要授权 access_key，点击扫码或配置',
           onClick: openSettings,
         });
-        badge.style.marginLeft = '0';
-        badge.style.marginTop = '4px';
-        upsertBadge(target, HOVER_SLOT, badge, { mode: 'after' });
+        upsertBadge(curContent, HOVER_SLOT, badge);
       } else {
         removeBadge(sr, HOVER_SLOT);
       }
@@ -2793,8 +3056,8 @@
 
     async function updateClassicProfileCard(cardEl) {
       const settings = getSettings();
-      const header = cardEl.querySelector('.bili-user-profile-view__info__header');
-      if (!header) return;
+      const infoEl = cardEl.querySelector('.bili-user-profile-view__info');
+      if (!infoEl) return;
 
       if (!settings.enableHoverCard) {
         removeBadge(cardEl, HOVER_SLOT);
@@ -2818,25 +3081,34 @@
       const curMid = extractMidFromUrl(curLink?.getAttribute('href') || '') || mid;
       if (curMid !== mid) return;
 
-      const curHeader = cardEl.querySelector('.bili-user-profile-view__info__header');
-      if (!curHeader) return;
+      const curInfo = cardEl.querySelector('.bili-user-profile-view__info');
+      if (!curInfo) return;
+      const footerEl = curInfo.querySelector('.bili-user-profile-view__info__footer');
 
       if (res.status === 'ok' && res.location) {
         const badge = createIpBadge({
           kind: 'home',
           location: res.location,
-          compact: true,
+          surface: 'card-row',
           tooltip: `主页 IP（账号近期常用属地）：${res.location}`,
         });
-        upsertBadge(curHeader, HOVER_SLOT, badge, { extraClass: 'bili-ip-hover-slot' });
+        if (footerEl) {
+          upsertBadge(footerEl, HOVER_SLOT, badge, { mode: 'before' });
+        } else {
+          upsertBadge(curInfo, HOVER_SLOT, badge);
+        }
       } else if (res.status === 'no_auth' || res.status === 'auth_invalid') {
         const badge = createIpBadge({
           kind: 'auth',
-          compact: true,
+          surface: 'card-row',
           tooltip: '查看主页 IP 需要授权 access_key，点击扫码或配置',
           onClick: openSettings,
         });
-        upsertBadge(curHeader, HOVER_SLOT, badge, { extraClass: 'bili-ip-hover-slot' });
+        if (footerEl) {
+          upsertBadge(footerEl, HOVER_SLOT, badge, { mode: 'before' });
+        } else {
+          upsertBadge(curInfo, HOVER_SLOT, badge);
+        }
       } else {
         removeBadge(cardEl, HOVER_SLOT);
       }
@@ -3153,6 +3425,7 @@
         kind: 'publish',
         location: loc,
         compact: true,
+        surface: 'card-meta',
         tooltip: `视频发布 IP（投稿时的属地）：${loc}`,
       });
       badge.style.marginLeft = '0';
@@ -3289,6 +3562,7 @@
               kind: 'publish',
               location: passiveLoc,
               compact: true,
+              surface: 'card-meta',
               tooltip: `视频发布 IP（投稿时的属地）：${passiveLoc}`,
             });
             badge.style.marginLeft = '0';
@@ -3627,6 +3901,7 @@
         kind: 'publish',
         location: loc,
         compact: true,
+        surface: 'card-meta',
         tooltip: `视频发布 IP（投稿时的属地）：${loc}`,
       });
       const isOwnLine =

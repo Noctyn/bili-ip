@@ -1,5 +1,5 @@
 /**
- * Shared CSS styles for Home IP vs Publish IP badges and Shadow DOM injection.
+ * Native Bilibili-inspired UI styles for Home IP vs Publish IP badges and Shadow DOM injection.
  */
 import { gmAddStyle } from '../core/gm.js';
 
@@ -9,19 +9,20 @@ export const BILI_IP_BADGE_CSS = `
   align-items: center;
   align-self: flex-start;
   width: fit-content;
-  gap: 3px;
-  padding: 1px 6px;
+  gap: 4px;
+  padding: 0 6px;
   margin-left: 6px;
   border-radius: 4px;
-  font-size: 11px;
-  font-weight: 500;
-  line-height: 16px;
-  letter-spacing: 0.01em;
+  font-size: 11.5px;
+  font-weight: 400;
+  line-height: 17px;
+  letter-spacing: 0;
   vertical-align: middle;
   white-space: nowrap;
   user-select: none;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
-  transition: background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+  flex-shrink: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 .bili-ip-badge__icon {
@@ -31,36 +32,139 @@ export const BILI_IP_BADGE_CSS = `
   display: inline-block;
 }
 
+/* 1. Home IP (账号近期常用属地) - subtle Bilibili blue micro-tag */
 .bili-ip-badge--home {
-  color: #0b6bcb;
-  background-color: rgba(0, 174, 236, 0.10);
-  border: 1px solid rgba(0, 174, 236, 0.28);
+  color: #008ac5;
+  background-color: rgba(0, 174, 236, 0.09);
+  border: 1px solid rgba(0, 174, 236, 0.18);
+  font-weight: 500;
 }
 
+.bili-ip-badge--home .bili-ip-badge__icon {
+  color: #00aeec;
+}
+
+/* 2. Publish IP (内容发布时的属地) - native borderless inline metadata */
 .bili-ip-badge--publish {
-  color: #b45309;
-  background-color: rgba(245, 158, 11, 0.11);
-  border: 1px solid rgba(245, 158, 11, 0.30);
+  color: var(--text3, #9499a0);
+  background-color: transparent;
+  border: none;
+  padding: 0 3px;
+  font-size: 12px;
+  line-height: 18px;
 }
 
+.bili-ip-badge--publish .bili-ip-badge__icon {
+  color: #e08938;
+}
+
+.bili-ip-badge--publish:hover {
+  background-color: rgba(148, 153, 160, 0.10);
+  color: var(--text2, #61666d);
+}
+
+/* 3. Auth prompt - subtle ghost chip */
 .bili-ip-badge--auth {
-  color: #61666d;
-  background-color: rgba(148, 153, 160, 0.08);
-  border: 1px dashed rgba(148, 153, 160, 0.45);
+  color: var(--text3, #9499a0);
+  background-color: transparent;
+  border: 1px dashed rgba(148, 153, 160, 0.36);
   cursor: pointer;
 }
 
 .bili-ip-badge--auth:hover {
   color: #00aeec;
   border-color: rgba(0, 174, 236, 0.55);
-  background-color: rgba(0, 174, 236, 0.10);
+  background-color: rgba(0, 174, 236, 0.08);
 }
 
+/* Surface: Space Banner frosted glass pill */
+.bili-ip-badge--banner.bili-ip-badge--home {
+  background: rgba(0, 0, 0, 0.38);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  padding: 1px 7px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.bili-ip-badge--banner.bili-ip-badge--home .bili-ip-badge__icon {
+  color: #23ade5;
+}
+
+.bili-ip-badge--banner.bili-ip-badge--auth {
+  background: rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  color: rgba(255, 255, 255, 0.85);
+  border: 1px dashed rgba(255, 255, 255, 0.34);
+  padding: 1px 7px;
+  font-size: 12px;
+  line-height: 18px;
+}
+
+.bili-ip-badge--banner.bili-ip-badge--auth:hover {
+  background: rgba(0, 174, 236, 0.24);
+  border-color: rgba(35, 173, 229, 0.72);
+  color: #ffffff;
+}
+
+/* Surface: Hover Card dedicated metadata row */
+.bili-ip-badge--card-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 6px 0 2px 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 400;
+  color: var(--text2, #61666d);
+}
+
+.bili-ip-badge--card-row.bili-ip-badge--home .bili-ip-badge__icon {
+  color: #00aeec;
+}
+
+.bili-ip-badge--card-row.bili-ip-badge--auth {
+  color: var(--text3, #9499a0);
+  border: none;
+  background: transparent;
+  padding: 0;
+}
+
+.bili-ip-badge--card-row.bili-ip-badge--auth:hover {
+  color: #00aeec;
+  background: transparent;
+}
+
+/* Surface: Video Card muted footer metadata */
+.bili-ip-badge--card-meta {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--text3, #9499a0);
+}
+
+.bili-ip-badge--card-meta:hover {
+  background: transparent;
+  color: var(--text2, #61666d);
+}
+
+/* Compact modifier */
 .bili-ip-badge--compact {
+  font-size: 11.5px;
+  line-height: 16px;
+}
+
+.bili-ip-badge--home.bili-ip-badge--compact {
   padding: 0 5px;
-  margin-left: 4px;
-  font-size: 10.5px;
-  line-height: 15px;
+  margin-left: 5px;
 }
 
 .bili-ip-card-row {
@@ -74,13 +178,6 @@ export const BILI_IP_BADGE_CSS = `
   display: inline-flex;
   align-items: center;
   margin-left: 8px;
-}
-
-.bili-ip-hover-slot {
-  display: inline-flex;
-  align-items: center;
-  margin-left: 6px;
-  vertical-align: middle;
 }
 
 /* Keep dynamic author name + Home IP badge on a single horizontal line */
@@ -104,40 +201,59 @@ export const BILI_IP_BADGE_CSS = `
 }
 
 /* Dark theme support */
-html.night-mode .bili-ip-badge--home,
-html[data-theme="dark"] .bili-ip-badge--home,
-:host([dark]) .bili-ip-badge--home {
-  color: #56c6f5;
-  background-color: rgba(0, 174, 236, 0.16);
-  border-color: rgba(0, 174, 236, 0.36);
+html.night-mode .bili-ip-badge--home:not(.bili-ip-badge--banner):not(.bili-ip-badge--card-row),
+html[data-theme="dark"] .bili-ip-badge--home:not(.bili-ip-badge--banner):not(.bili-ip-badge--card-row),
+html.bili_dark .bili-ip-badge--home:not(.bili-ip-badge--banner):not(.bili-ip-badge--card-row),
+:host([dark]) .bili-ip-badge--home:not(.bili-ip-badge--banner):not(.bili-ip-badge--card-row) {
+  color: #5bc6f5;
+  background-color: rgba(0, 174, 236, 0.14);
+  border-color: rgba(0, 174, 236, 0.24);
 }
 
 html.night-mode .bili-ip-badge--publish,
 html[data-theme="dark"] .bili-ip-badge--publish,
+html.bili_dark .bili-ip-badge--publish,
 :host([dark]) .bili-ip-badge--publish {
-  color: #fbbf24;
-  background-color: rgba(245, 158, 11, 0.16);
-  border-color: rgba(245, 158, 11, 0.36);
+  color: var(--text3, #8d9299);
 }
 
-html.night-mode .bili-ip-badge--auth,
-html[data-theme="dark"] .bili-ip-badge--auth,
-:host([dark]) .bili-ip-badge--auth {
-  color: #a2a7ae;
-  background-color: rgba(255, 255, 255, 0.06);
-  border-color: rgba(255, 255, 255, 0.22);
+html.night-mode .bili-ip-badge--publish .bili-ip-badge__icon,
+html[data-theme="dark"] .bili-ip-badge--publish .bili-ip-badge__icon,
+html.bili_dark .bili-ip-badge--publish .bili-ip-badge__icon,
+:host([dark]) .bili-ip-badge--publish .bili-ip-badge__icon {
+  color: #e6a25c;
+}
+
+html.night-mode .bili-ip-badge--publish:hover,
+html[data-theme="dark"] .bili-ip-badge--publish:hover,
+html.bili_dark .bili-ip-badge--publish:hover,
+:host([dark]) .bili-ip-badge--publish:hover {
+  background-color: rgba(255, 255, 255, 0.07);
+  color: var(--text2, #c9cdd4);
+}
+
+html.night-mode .bili-ip-badge--card-row,
+html[data-theme="dark"] .bili-ip-badge--card-row,
+html.bili_dark .bili-ip-badge--card-row,
+:host([dark]) .bili-ip-badge--card-row {
+  color: var(--text2, #a2a7ae);
 }
 
 @media (prefers-color-scheme: dark) {
-  .bili-ip-badge--home {
-    color: #56c6f5;
-    background-color: rgba(0, 174, 236, 0.16);
-    border-color: rgba(0, 174, 236, 0.36);
+  .bili-ip-badge--home:not(.bili-ip-badge--banner):not(.bili-ip-badge--card-row) {
+    color: #5bc6f5;
+    background-color: rgba(0, 174, 236, 0.14);
+    border-color: rgba(0, 174, 236, 0.24);
   }
-  .bili-ip-badge--publish {
-    color: #fbbf24;
-    background-color: rgba(245, 158, 11, 0.16);
-    border-color: rgba(245, 158, 11, 0.36);
+  .bili-ip-badge--publish .bili-ip-badge__icon {
+    color: #e6a25c;
+  }
+  .bili-ip-badge--publish:hover {
+    background-color: rgba(255, 255, 255, 0.07);
+    color: var(--text2, #c9cdd4);
+  }
+  .bili-ip-badge--card-row {
+    color: var(--text2, #a2a7ae);
   }
 }
 `;

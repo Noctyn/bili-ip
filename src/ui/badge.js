@@ -23,7 +23,7 @@ function createIconSvg(kind) {
       'M8 1.6L1.7 6.8a.6.6 0 0 0 .38 1.06H3.3v5.44c0 .44.36.8.8.8h2.5v-3.8c0-.33.27-.6.6-.6h1.6c.33 0 .6.27.6.6v3.8h2.5c.44 0 .8-.36.8-.8V7.86h1.22a.6.6 0 0 0 .38-1.06L8 1.6z'
     );
   } else if (kind === 'auth') {
-    // Key/lock icon for auth prompt
+    // Key icon for auth prompt
     path.setAttribute(
       'd',
       'M10.5 2a3.5 3.5 0 0 0-3.34 4.54L2.4 11.3a.6.6 0 0 0-.17.42V13.6c0 .33.27.6.6.6h1.88a.6.6 0 0 0 .6-.6v-.9h.9a.6.6 0 0 0 .6-.6v-.9h.75l1.4-1.4A3.5 3.5 0 1 0 10.5 2zm.75 2.25a1 1 0 1 1 0 2 1 1 0 0 1 0-2z'
@@ -46,13 +46,24 @@ function createIconSvg(kind) {
  *   location?: string,
  *   tooltip?: string,
  *   compact?: boolean,
+ *   surface?: 'default' | 'banner' | 'card-row' | 'card-meta',
  *   onClick?: (e: MouseEvent) => void,
  * }} opts
  * @returns {HTMLSpanElement}
  */
-export function createIpBadge({ kind, location = '', tooltip = '', compact = false, onClick }) {
+export function createIpBadge({
+  kind,
+  location = '',
+  tooltip = '',
+  compact = false,
+  surface = 'default',
+  onClick,
+}) {
   const el = document.createElement('span');
-  el.className = `bili-ip-badge bili-ip-badge--${kind}${compact ? ' bili-ip-badge--compact' : ''}`;
+  const classes = ['bili-ip-badge', `bili-ip-badge--${kind}`];
+  if (compact) classes.push('bili-ip-badge--compact');
+  if (surface && surface !== 'default') classes.push(`bili-ip-badge--${surface}`);
+  el.className = classes.join(' ');
   el.setAttribute('data-bili-ip-kind', kind);
 
   el.appendChild(createIconSvg(kind));
@@ -65,7 +76,7 @@ export function createIpBadge({ kind, location = '', tooltip = '', compact = fal
     label.textContent = `发布IP · ${location}`;
     el.title = tooltip || `发布 IP（内容发布时的属地）：${location}`;
   } else {
-    label.textContent = '主页IP · 需授权';
+    label.textContent = surface === 'card-row' ? '主页IP · 点击扫码授权' : '主页IP · 需授权';
     el.title = tooltip || '查看「主页 IP」需要授权 access_key，点击扫码或配置';
   }
   el.appendChild(label);
@@ -82,11 +93,11 @@ export function createIpBadge({ kind, location = '', tooltip = '', compact = fal
 }
 
 /**
- * Insert or update a badge inside `anchorOrContainer` without creating duplicates.
+ * Insert or update a badge inside `parent` without creating duplicates.
  * @param {Element} parent
  * @param {string} slotKey
  * @param {HTMLElement} badgeEl
- * @param {{ mode?: 'append' | 'after', refEl?: Element | null, extraClass?: string }} [opts]
+ * @param {{ mode?: 'append' | 'after' | 'before', refEl?: Element | null, extraClass?: string }} [opts]
  */
 export function upsertBadge(parent, slotKey, badgeEl, opts = {}) {
   if (!parent) return;
@@ -100,7 +111,10 @@ export function upsertBadge(parent, slotKey, badgeEl, opts = {}) {
     badgeEl.classList.add(opts.extraClass);
   }
 
-  const searchRoot = opts.mode === 'after' && parent.parentNode ? parent.parentNode : parent;
+  const searchRoot =
+    (opts.mode === 'after' || opts.mode === 'before') && parent.parentNode
+      ? parent.parentNode
+      : parent;
   const existing = searchRoot.querySelector(`[data-bili-ip-slot="${slotKey}"]`);
   if (existing) {
     if (
@@ -117,6 +131,11 @@ export function upsertBadge(parent, slotKey, badgeEl, opts = {}) {
     const ref = opts.refEl || parent;
     if (ref.parentNode) {
       ref.parentNode.insertBefore(badgeEl, ref.nextSibling);
+    }
+  } else if (opts.mode === 'before') {
+    const ref = opts.refEl || parent;
+    if (ref.parentNode) {
+      ref.parentNode.insertBefore(badgeEl, ref);
     }
   } else {
     parent.appendChild(badgeEl);

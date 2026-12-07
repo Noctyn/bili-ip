@@ -1,7 +1,7 @@
 /**
  * Shadow-DOM-isolated Settings & TV QR Authorization Modal.
- * Lets users configure module toggles, scan TV QR code to get `access_key`,
- * or manually paste & verify `access_key`, and clear cached IP entries.
+ * Adapts to Bilibili light/dark theme, uses native Bilibili #00aeec toggle switches,
+ * and keeps the QR canvas crisp on a high-contrast white padded card.
  */
 import { getSettings, saveSettings } from '../core/gm.js';
 import { sharedCache } from '../core/cache.js';
@@ -10,33 +10,79 @@ import { tvQrGenerate, tvQrPoll, verifyAccessKey } from '../core/api.js';
 
 const MODAL_HOST_ID = 'bili-ip-settings-modal-host';
 
+function isBiliDarkTheme() {
+  const html = document.documentElement;
+  if (
+    html.classList.contains('night-mode') ||
+    html.classList.contains('bili_dark') ||
+    html.getAttribute('data-theme') === 'dark'
+  ) {
+    return true;
+  }
+  try {
+    const bg = getComputedStyle(document.body).backgroundColor;
+    const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
+    if (m) {
+      const lum = 0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3];
+      if (lum < 90) return true;
+    }
+  } catch {
+    // ignore
+  }
+  return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+}
+
 const MODAL_CSS = `
 :host {
   all: initial;
-  color-scheme: light;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Helvetica, Arial, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
 }
 .backdrop {
+  --bg: #ffffff;
+  --bg-soft: #f6f7f8;
+  --bg-card: #fafafa;
+  --bg-input: #ffffff;
+  --text1: #18191c;
+  --text2: #61666d;
+  --text3: #9499a0;
+  --line: #e3e5e7;
+  --border-input: #c9ccd0;
+  --brand: #00aeec;
+  --brand-hover: #009bd4;
+  --switch-off: #cfd3d8;
   position: fixed;
   inset: 0;
   z-index: 2147483640;
-  background: rgba(0, 0, 0, 0.55);
-  backdrop-filter: blur(2px);
+  background: rgba(0, 0, 0, 0.56);
+  backdrop-filter: blur(3px);
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 16px;
 }
+.backdrop[data-theme="dark"] {
+  --bg: #1f2023;
+  --bg-soft: #292b2f;
+  --bg-card: #25272b;
+  --bg-input: #18191c;
+  --text1: #e7e9eb;
+  --text2: #a2a7ae;
+  --text3: #7f848c;
+  --line: #34373c;
+  --border-input: #42464d;
+  --switch-off: #4a4e56;
+}
 .panel {
-  width: 460px;
+  width: 468px;
   max-width: 96vw;
   max-height: 90vh;
   overflow-y: auto;
-  background: #ffffff;
-  color: #18191c;
+  background: var(--bg);
+  color: var(--text1);
+  border: 1px solid var(--line);
   border-radius: 12px;
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.24);
-  padding: 20px 22px;
+  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.32);
+  padding: 18px 22px;
   box-sizing: border-box;
 }
 .header {
@@ -45,12 +91,13 @@ const MODAL_CSS = `
   justify-content: space-between;
   margin-bottom: 14px;
   padding-bottom: 10px;
-  border-bottom: 1px solid #e3e5e7;
+  border-bottom: 1px solid var(--line);
 }
 .title {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   margin: 0;
+  color: var(--text1);
 }
 .close-btn {
   border: none;
@@ -58,58 +105,82 @@ const MODAL_CSS = `
   font-size: 20px;
   line-height: 1;
   cursor: pointer;
-  color: #61666d;
+  color: var(--text2);
   padding: 4px 8px;
   border-radius: 6px;
 }
 .close-btn:hover {
-  background: #f1f2f3;
-  color: #18191c;
+  background: var(--bg-soft);
+  color: var(--text1);
 }
 .section {
   margin-bottom: 16px;
 }
 .section-title {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
-  color: #61666d;
+  color: var(--text2);
   margin: 0 0 8px 0;
 }
 .legend {
-  display: flex;
-  gap: 10px;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 8px 10px;
+  align-items: center;
   font-size: 12px;
-  background: #f6f7f8;
+  color: var(--text2);
+  background: var(--bg-soft);
   padding: 10px 12px;
   border-radius: 8px;
   margin-bottom: 14px;
 }
 .pill-home {
-  color: #0b6bcb;
-  background: rgba(0, 174, 236, 0.12);
-  border: 1px solid rgba(0, 174, 236, 0.35);
-  padding: 1px 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: #008ac5;
+  background: rgba(0, 174, 236, 0.11);
+  border: 1px solid rgba(0, 174, 236, 0.22);
+  padding: 0 6px;
+  line-height: 18px;
   border-radius: 4px;
+  font-size: 11.5px;
   font-weight: 500;
+  width: fit-content;
+}
+.backdrop[data-theme="dark"] .pill-home {
+  color: #5bc6f5;
+  background: rgba(0, 174, 236, 0.15);
+  border-color: rgba(0, 174, 236, 0.28);
 }
 .pill-pub {
-  color: #b45309;
-  background: rgba(245, 158, 11, 0.12);
-  border: 1px solid rgba(245, 158, 11, 0.35);
-  padding: 1px 6px;
-  border-radius: 4px;
-  font-weight: 500;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text2);
+  padding: 0 4px;
+  line-height: 18px;
+  font-size: 12px;
+  width: fit-content;
+}
+.pill-pub-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e08938;
+  display: inline-block;
 }
 .auth-box {
-  border: 1px solid #e3e5e7;
+  border: 1px solid var(--line);
   border-radius: 8px;
   padding: 12px;
-  background: #fafafa;
+  background: var(--bg-card);
 }
 .auth-status {
-  font-size: 12.5px;
+  font-size: 12px;
+  color: var(--text2);
   margin-bottom: 10px;
+  line-height: 1.5;
 }
 .row {
   display: flex;
@@ -119,39 +190,44 @@ const MODAL_CSS = `
 }
 input[type="text"] {
   flex: 1;
-  min-width: 180px;
+  min-width: 170px;
   padding: 7px 10px;
-  border: 1px solid #c9ccd0;
+  border: 1px solid var(--border-input);
   border-radius: 6px;
-  background: #ffffff;
-  color: #18191c;
+  background: var(--bg-input);
+  color: var(--text1);
   font-size: 12.5px;
   outline: none;
   box-sizing: border-box;
 }
+input[type="text"]::placeholder {
+  color: var(--text3);
+}
 input[type="text"]:focus {
-  border-color: #00aeec;
+  border-color: var(--brand);
 }
 .btn {
   padding: 7px 12px;
   border-radius: 6px;
-  border: 1px solid #c9ccd0;
-  background: #ffffff;
-  color: #18191c;
+  border: 1px solid var(--border-input);
+  background: var(--bg-input);
+  color: var(--text1);
   font-size: 12.5px;
   cursor: pointer;
   font-weight: 500;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
 }
 .btn:hover {
-  background: #f1f2f3;
+  background: var(--bg-soft);
 }
 .btn-primary {
-  background: #00aeec;
-  border-color: #00aeec;
+  background: var(--brand);
+  border-color: var(--brand);
   color: #ffffff;
 }
 .btn-primary:hover {
-  background: #009bd4;
+  background: var(--brand-hover);
+  border-color: var(--brand-hover);
 }
 .qr-wrap {
   margin-top: 12px;
@@ -159,9 +235,9 @@ input[type="text"]:focus {
   flex-direction: column;
   align-items: center;
   gap: 8px;
-  padding: 12px;
+  padding: 14px;
   background: #ffffff;
-  border: 1px solid #e3e5e7;
+  border: 1px solid var(--line);
   border-radius: 8px;
 }
 .qr-msg {
@@ -172,19 +248,61 @@ input[type="text"]:focus {
 .toggle-list {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 8px 12px;
+  gap: 10px 14px;
 }
 .toggle-item {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 12.5px;
+  color: var(--text1);
   cursor: pointer;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-soft);
+}
+.switch {
+  position: relative;
+  width: 32px;
+  height: 18px;
+  flex-shrink: 0;
+}
+.switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+.slider {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: var(--switch-off);
+  transition: background-color 0.18s ease;
+}
+.slider::before {
+  content: "";
+  position: absolute;
+  left: 2px;
+  top: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform 0.18s ease;
+}
+.switch input:checked + .slider {
+  background: var(--brand);
+}
+.switch input:checked + .slider::before {
+  transform: translateX(14px);
 }
 .msg-line {
   margin-top: 8px;
   font-size: 12px;
-  color: #0b6bcb;
+  color: var(--brand);
   min-height: 16px;
 }
 .footer {
@@ -193,9 +311,9 @@ input[type="text"]:focus {
   align-items: center;
   margin-top: 14px;
   padding-top: 10px;
-  border-top: 1px solid #e3e5e7;
+  border-top: 1px solid var(--line);
   font-size: 12px;
-  color: #9499a0;
+  color: var(--text3);
 }
 `;
 
@@ -230,6 +348,7 @@ export function openSettingsModal(opts = {}) {
 
   const backdrop = document.createElement('div');
   backdrop.className = 'backdrop';
+  backdrop.setAttribute('data-theme', isBiliDarkTheme() ? 'dark' : 'light');
   const panel = document.createElement('div');
   panel.className = 'panel';
   backdrop.appendChild(panel);
@@ -261,12 +380,16 @@ export function openSettingsModal(opts = {}) {
   pHome.className = 'pill-home';
   pHome.textContent = '主页IP · 地区';
   const tHome = document.createElement('span');
-  tHome.textContent = '账号近期常用属地（需 access_key）';
+  tHome.textContent = '账号近期常用属地（需扫码授权 access_key）';
   const pPub = document.createElement('span');
   pPub.className = 'pill-pub';
-  pPub.textContent = '发布IP · 地区';
+  const pubDot = document.createElement('span');
+  pubDot.className = 'pill-pub-dot';
+  const pubText = document.createElement('span');
+  pubText.textContent = '发布IP · 地区';
+  pPub.append(pubDot, pubText);
   const tPub = document.createElement('span');
-  tPub.textContent = '视频/评论/动态发布时属地（二者严格区分）';
+  tPub.textContent = '视频/评论/动态发布时属地（免授权，二者严格区分）';
   legend.append(pHome, tHome, pPub, tPub);
   panel.appendChild(legend);
 
@@ -413,15 +536,20 @@ export function openSettingsModal(opts = {}) {
     ['enableSpace', '个人主页头部（主页IP）'],
     ['enableHoverCard', '用户名片悬浮卡（主页IP）'],
     ['enableComments', '评论区（发布IP）'],
-    ['enableCommentHomeIp', '评论区附加主页IP（耗请求）'],
-    ['enableVideoDetail', '视频详情页（发布IP/主页IP）'],
-    ['enableVideoCards', '首页/推荐/排行视频卡片（发布IP）'],
-    ['enableDynamic', '动态页与专栏（发布IP/主页IP）'],
+    ['enableCommentHomeIp', '评论区附加主页IP'],
+    ['enableVideoDetail', '视频详情页（发布/主页）'],
+    ['enableVideoCards', '视频卡片列表（发布IP）'],
+    ['enableDynamic', '动态页与专栏（发布/主页）'],
   ];
 
   for (const [key, labelText] of toggles) {
     const lbl = document.createElement('label');
     lbl.className = 'toggle-item';
+    const span = document.createElement('span');
+    span.textContent = labelText;
+
+    const sw = document.createElement('span');
+    sw.className = 'switch';
     const cb = document.createElement('input');
     cb.type = 'checkbox';
     cb.checked = !!s[key];
@@ -429,9 +557,11 @@ export function openSettingsModal(opts = {}) {
       saveSettings({ [key]: cb.checked });
       if (opts.onChanged) opts.onChanged();
     });
-    const span = document.createElement('span');
-    span.textContent = labelText;
-    lbl.append(cb, span);
+    const slider = document.createElement('span');
+    slider.className = 'slider';
+    sw.append(cb, slider);
+
+    lbl.append(span, sw);
     togList.appendChild(lbl);
   }
   togSec.append(togTitle, togList);
@@ -449,7 +579,7 @@ export function openSettingsModal(opts = {}) {
     if (opts.onChanged) opts.onChanged();
   });
   const ver = document.createElement('span');
-  ver.textContent = 'bili-ip v1.0.0';
+  ver.textContent = 'bili-ip v1.1.0';
   footer.append(cacheBtn, ver);
   panel.appendChild(footer);
 

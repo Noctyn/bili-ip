@@ -45,6 +45,7 @@ export function initVideoCardsModule() {
       kind: 'publish',
       location: loc,
       compact: true,
+      surface: 'card-meta',
       tooltip: `视频发布 IP（投稿时的属地）：${loc}`,
     });
     const isOwnLine =

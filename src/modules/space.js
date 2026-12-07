@@ -64,6 +64,7 @@ export function initSpaceModule({ openSettings }) {
       const badge = createIpBadge({
         kind: 'home',
         location: res.location,
+        surface: 'banner',
         tooltip: `主页 IP（账号近期常用属地）：${res.location}`,
       });
       upsertBadge(curAnchor.container, SLOT_KEY, badge, {
@@ -73,6 +74,7 @@ export function initSpaceModule({ openSettings }) {
     } else if (res.status === 'no_auth' || res.status === 'auth_invalid') {
       const badge = createIpBadge({
         kind: 'auth',
+        surface: 'banner',
         tooltip:
           res.status === 'auth_invalid'
             ? 'access_key 已失效或权限不足，点击重新扫码授权'

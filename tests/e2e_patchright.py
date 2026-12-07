@@ -233,10 +233,12 @@ def run_e2e():
         hover_unauth = page.evaluate("""() => {
             const p = document.querySelector('bili-user-profile');
             const b = p?.shadowRoot?.querySelector('[data-bili-ip-kind]');
-            return b ? { kind: b.getAttribute('data-bili-ip-kind'), text: b.textContent.trim() } : null;
+            const inTitle = !!p?.shadowRoot?.querySelector('#title [data-bili-ip-kind]');
+            return b ? { kind: b.getAttribute('data-bili-ip-kind'), text: b.textContent.trim(), inTitle } : null;
         }""")
         print('  Comment hover card (unauth):', hover_unauth)
-        assert hover_unauth and hover_unauth['kind'] == 'auth', f'Expected auth prompt on hover card, got {hover_unauth}'
+        assert hover_unauth and hover_unauth['kind'] == 'auth' and not hover_unauth['inTitle'], f'Expected auth row outside #title on hover card, got {hover_unauth}'
+        page.screenshot(path=str(ARTIFACTS_DIR / '02b_comment_hover_card.png'))
 
         # ==========================================================
         # 2. SPACE PAGE: Unauthorized badge -> QR Modal -> Mocked Authenticated Home IP
@@ -346,10 +348,11 @@ def run_e2e():
             page.wait_for_timeout(2000)
         classic_hover = page.evaluate("""() => {
             const b = document.querySelector('.bili-user-profile [data-bili-ip-kind="home"]');
-            return b ? b.textContent.trim() : null;
+            const inHeader = !!document.querySelector('.bili-user-profile-view__info__header [data-bili-ip-kind]');
+            return b ? { text: b.textContent.trim(), inHeader } : null;
         }""")
         print('  t.bilibili.com hover card:', classic_hover)
-        assert classic_hover and '主页IP' in classic_hover, f'Expected 主页IP on classic hover card, got {classic_hover}'
+        assert classic_hover and '主页IP' in classic_hover['text'] and not classic_hover['inHeader'], f'Expected 主页IP row outside header on classic hover card, got {classic_hover}'
         page.screenshot(path=str(ARTIFACTS_DIR / '06_dynamic_feed_and_hover.png'))
 
         # ==========================================================
