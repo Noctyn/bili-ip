@@ -5,6 +5,7 @@
 [![GitHub](https://img.shields.io/badge/GitHub-Noctyn%2Fbili--ip-181717?logo=github)](https://github.com/Noctyn/bili-ip)
 [![Greasy Fork](https://img.shields.io/badge/Greasy%20Fork-v1.3.7-red?logo=greasyfork)](https://greasyfork.org/zh-CN/scripts/609741)
 [![Direct Install](https://img.shields.io/badge/Direct%20Install-%E4%B8%80%E9%94%AE%E5%AE%89%E8%A3%85%E8%84%9A%E6%9C%AC-00aeec?logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/Noctyn/bili-ip/main/bili-ip.user.js)
+[![Bilibili-Evolved](https://img.shields.io/badge/Bilibili--Evolved-%E5%8E%9F%E7%94%9F%E7%BB%84%E4%BB%B6%E7%89%88-fb7299?logo=bilibili&logoColor=white)](https://github.com/Noctyn/Bilibili-Evolved/tree/master/registry/lib/components/utils/bili-ip)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/Noctyn/bili-ip/blob/main/LICENSE)
 
 ---
@@ -57,11 +58,18 @@
 
 `access_key` 只保存在本地油猴存储中，仅用于请求 B 站接口。
 
+### Bilibili-Evolved 原生组件版
+
+如果你已经在使用 **Bilibili-Evolved**，无需再额外安装独立油猴脚本，可直接在组件市场分支 **[Noctyn/Bilibili-Evolved](https://github.com/Noctyn/Bilibili-Evolved)**（[组件源码](https://github.com/Noctyn/Bilibili-Evolved/tree/master/registry/lib/components/utils/bili-ip)）中获取原生组件 `biliIp`：
+
+- 在 Bilibili-Evolved「设置 → 组件 → 添加 → 输入链接」中粘贴直链即可导入：`https://raw.githubusercontent.com/Noctyn/Bilibili-Evolved/master/registry/dist/components/utils/bili-ip.js`
+
 ---
 
 ## 项目仓库与反馈
 
 - 源码与更新记录已开源在 GitHub：**[Noctyn/bili-ip](https://github.com/Noctyn/bili-ip)**（如果脚本对你有帮助，欢迎到仓库点个 Star）
+- Bilibili-Evolved 原生组件版：**[Noctyn/Bilibili-Evolved](https://github.com/Noctyn/Bilibili-Evolved)**（[组件源码](https://github.com/Noctyn/Bilibili-Evolved/tree/master/registry/lib/components/utils/bili-ip) · [直链导入](https://raw.githubusercontent.com/Noctyn/Bilibili-Evolved/master/registry/dist/components/utils/bili-ip.js)）
 - 遇到页面适配异常或有功能建议，欢迎在 [GitHub Issues](https://github.com/Noctyn/bili-ip/issues) 提交反馈
 
 ---
