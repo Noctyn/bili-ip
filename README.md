@@ -2,6 +2,7 @@
 
 给 B 站网页版补上 IP 属地显示的油猴脚本，同时在用户悬浮名片中提供 UID 展示与一键复制。
 
+[![GitHub](https://img.shields.io/badge/GitHub-Noctyn%2Fbili--ip-181717?logo=github)](https://github.com/Noctyn/bili-ip)
 [![Greasy Fork](https://img.shields.io/badge/Greasy%20Fork-v1.3.7-red?logo=greasyfork)](https://greasyfork.org/zh-CN/scripts/609741)
 [![Direct Install](https://img.shields.io/badge/Direct%20Install-%E4%B8%80%E9%94%AE%E5%AE%89%E8%A3%85%E8%84%9A%E6%9C%AC-00aeec?logo=tampermonkey&logoColor=white)](https://raw.githubusercontent.com/Noctyn/bili-ip/main/bili-ip.user.js)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/Noctyn/bili-ip/blob/main/LICENSE)
@@ -55,6 +56,13 @@
 3. 需要查看个人主页、用户悬浮名片、顶栏头像卡片或图文动态属地时，点击页面上的 `点击扫码授权` / `需授权` 提示，或从油猴菜单打开「打开 Bilibili IP 设置 / 扫码授权」，用哔哩哔哩手机客户端扫码获取 `access_key`。
 
 `access_key` 只保存在本地油猴存储中，仅用于请求 B 站接口。
+
+---
+
+## 项目仓库与反馈
+
+- 源码与更新记录已开源在 GitHub：**[Noctyn/bili-ip](https://github.com/Noctyn/bili-ip)**（如果脚本对你有帮助，欢迎到仓库点个 Star）
+- 遇到页面适配异常或有功能建议，欢迎在 [GitHub Issues](https://github.com/Noctyn/bili-ip/issues) 提交反馈
 
 ---
 
