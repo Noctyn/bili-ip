@@ -8,9 +8,9 @@
 
 ## 预览
 
-| 视频页与 UP 主名片 | 评论区与楼中楼 |
+| 视频详情页 | 评论区与楼中楼 |
 | :---: | :---: |
-| ![视频页与 UP 主名片](./docs/images/video-and-up-card.jpg) | ![评论区与楼中楼](./docs/images/comments.jpg) |
+| ![视频详情页](./docs/images/video.jpg) | ![评论区与楼中楼](./docs/images/comments.jpg) |
 
 | 动态与悬浮名片 | 个人主页 |
 | :---: | :---: |
