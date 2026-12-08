@@ -23,7 +23,7 @@ function createIpBoxIcon() {
   rect.setAttribute('rx', '2.6');
   rect.setAttribute('fill', 'none');
   rect.setAttribute('stroke', 'currentColor');
-  rect.setAttribute('stroke-width', '1.25');
+  rect.setAttribute('stroke-width', '1.2');
 
   const lineI = document.createElementNS(SVG_NS, 'path');
   lineI.setAttribute('d', 'M5.4 4.1V9.9');
@@ -44,24 +44,156 @@ function createIpBoxIcon() {
   return svg;
 }
 
+function createUidBoxIcon() {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'bili-ip-card__icon');
+  svg.setAttribute('viewBox', '0 0 18 14');
+  svg.setAttribute('width', '16');
+  svg.setAttribute('height', '12.5');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const rect = document.createElementNS(SVG_NS, 'rect');
+  rect.setAttribute('x', '0.75');
+  rect.setAttribute('y', '0.75');
+  rect.setAttribute('width', '16.5');
+  rect.setAttribute('height', '12.5');
+  rect.setAttribute('rx', '2.6');
+  rect.setAttribute('fill', 'none');
+  rect.setAttribute('stroke', 'currentColor');
+  rect.setAttribute('stroke-width', '1.2');
+
+  const pathU = document.createElementNS(SVG_NS, 'path');
+  pathU.setAttribute('d', 'M3.3 4.5V7.7C3.3 8.8 3.95 9.5 4.9 9.5C5.85 9.5 6.5 8.8 6.5 7.7V4.5');
+  pathU.setAttribute('fill', 'none');
+  pathU.setAttribute('stroke', 'currentColor');
+  pathU.setAttribute('stroke-width', '1.15');
+  pathU.setAttribute('stroke-linecap', 'round');
+  pathU.setAttribute('stroke-linejoin', 'round');
+
+  const pathI = document.createElementNS(SVG_NS, 'path');
+  pathI.setAttribute('d', 'M8.9 4.5V9.5');
+  pathI.setAttribute('fill', 'none');
+  pathI.setAttribute('stroke', 'currentColor');
+  pathI.setAttribute('stroke-width', '1.15');
+  pathI.setAttribute('stroke-linecap', 'round');
+
+  const pathD = document.createElementNS(SVG_NS, 'path');
+  pathD.setAttribute('d', 'M11.2 4.5V9.5H12.9C14.15 9.5 14.9 8.55 14.9 7.0C14.9 5.45 14.15 4.5 12.9 4.5H11.2Z');
+  pathD.setAttribute('fill', 'none');
+  pathD.setAttribute('stroke', 'currentColor');
+  pathD.setAttribute('stroke-width', '1.15');
+  pathD.setAttribute('stroke-linecap', 'round');
+  pathD.setAttribute('stroke-linejoin', 'round');
+
+  svg.append(rect, pathU, pathI, pathD);
+  return svg;
+}
+
 /**
- * Create a native-looking IP location element (`IP属地：XX`).
+ * Create a native-looking IP location element (`IP属地：XX`), or unified hover-card
+ * metadata container with frameless `[IP]` and `[UID]` rows (`surface === 'card-row'`).
  * @param {{
  *   kind: 'home' | 'publish' | 'auth' | 'loading' | 'empty',
  *   location?: string,
+ *   mid?: string,
  *   tooltip?: string,
  *   surface?: 'inline' | 'video-meta' | 'banner' | 'card-row' | 'popover-row',
  *   onClick?: (e: MouseEvent) => void,
  * }} opts
- * @returns {HTMLSpanElement}
+ * @returns {HTMLElement}
  */
 export function createIpBadge({
   kind,
   location = '',
+  mid = '',
   tooltip = '',
   surface = 'inline',
   onClick,
 }) {
+  if (surface === 'card-row') {
+    const wrap = document.createElement('div');
+    wrap.className = 'bili-ip-card-meta';
+    wrap.setAttribute('data-bili-ip-state', `${kind}|${location}|${mid}`);
+
+    const ipRow = document.createElement('span');
+    ipRow.className = `bili-ip-badge bili-ip-badge--${kind} bili-ip-badge--card-row`;
+    ipRow.setAttribute('data-bili-ip-kind', kind);
+    ipRow.appendChild(createIpBoxIcon());
+
+    const textEl = document.createElement('span');
+    textEl.className = 'bili-ip-card__text';
+
+    if (kind === 'loading') {
+      textEl.textContent = 'IP属地：';
+      const skel = document.createElement('span');
+      skel.className = 'bili-ip-skeleton bili-ip-skeleton--card';
+      skel.setAttribute('aria-hidden', 'true');
+      ipRow.append(textEl, skel);
+      ipRow.title = tooltip || '正在加载 IP 属地...';
+    } else if (kind === 'home' || kind === 'publish') {
+      textEl.textContent = `IP属地：${location}`;
+      ipRow.appendChild(textEl);
+      ipRow.title = tooltip || `IP属地：${location}`;
+    } else if (kind === 'empty') {
+      textEl.classList.add('bili-ip-card__text--muted');
+      textEl.textContent = 'IP属地：未知';
+      ipRow.appendChild(textEl);
+      ipRow.title = tooltip || 'IP属地：未知';
+    } else {
+      textEl.classList.add('bili-ip-card__text--auth');
+      textEl.textContent = 'IP属地：点击扫码授权';
+      ipRow.appendChild(textEl);
+      ipRow.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
+    }
+
+    if (typeof onClick === 'function') {
+      ipRow.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onClick(e);
+      });
+    }
+
+    wrap.appendChild(ipRow);
+
+    if (mid) {
+      const uidRow = document.createElement('span');
+      uidRow.className = 'bili-ip-card-uid';
+      uidRow.setAttribute('data-bili-ip-uid', String(mid));
+      uidRow.title = '点击复制 UID';
+      uidRow.appendChild(createUidBoxIcon());
+      const uidText = document.createElement('span');
+      uidText.className = 'bili-ip-card-uid__text';
+      uidText.textContent = String(mid);
+      uidRow.appendChild(uidText);
+
+      let copiedTimer = null;
+      uidRow.addEventListener('click', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          navigator.clipboard.writeText(String(mid)).catch(() => {});
+        }
+        let copied = uidRow.querySelector('.bili-ip-card-uid__copied');
+        if (!copied) {
+          copied = document.createElement('span');
+          copied.className = 'bili-ip-card-uid__copied';
+          copied.textContent = '已复制';
+          uidRow.appendChild(copied);
+        }
+        if (copiedTimer !== null) clearTimeout(copiedTimer);
+        copiedTimer = setTimeout(() => {
+          copiedTimer = null;
+          copied?.remove();
+        }, 1200);
+      });
+
+      wrap.appendChild(uidRow);
+    }
+
+    return wrap;
+  }
+
   const el = document.createElement('span');
   const classes = ['bili-ip-badge', `bili-ip-badge--${kind}`];
   if (surface && surface !== 'inline') {
@@ -95,38 +227,6 @@ export function createIpBadge({
         el.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
       }
       el.appendChild(val);
-    }
-  } else if (surface === 'card-row') {
-    el.appendChild(createIpBoxIcon());
-    const lbl = document.createElement('span');
-    lbl.className = 'bili-ip-card__label';
-    lbl.textContent = 'IP属地：';
-    el.appendChild(lbl);
-
-    if (kind === 'loading') {
-      const skel = document.createElement('span');
-      skel.className = 'bili-ip-skeleton bili-ip-skeleton--card';
-      skel.setAttribute('aria-hidden', 'true');
-      el.appendChild(skel);
-      el.title = tooltip || '正在加载 IP 属地...';
-    } else if (kind === 'home' || kind === 'publish') {
-      const val = document.createElement('span');
-      val.className = 'bili-ip-card__val';
-      val.textContent = location;
-      el.appendChild(val);
-      el.title = tooltip || `IP属地：${location}`;
-    } else if (kind === 'empty') {
-      const val = document.createElement('span');
-      val.className = 'bili-ip-card__val bili-ip-card__val--muted';
-      val.textContent = '未知';
-      el.appendChild(val);
-      el.title = tooltip || 'IP属地：未知';
-    } else {
-      const val = document.createElement('span');
-      val.className = 'bili-ip-card__val bili-ip-card__val--auth';
-      val.textContent = '点击扫码授权';
-      el.appendChild(val);
-      el.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
     }
   } else if (kind === 'loading') {
     const lbl = document.createElement('span');
@@ -205,6 +305,13 @@ export function upsertBadge(parent, slotKey, badgeEl, opts = {}) {
       : parent;
   const existing = searchRoot.querySelector(`[data-bili-ip-slot="${slotKey}"]`);
   if (existing) {
+    if (existing.hasAttribute('data-bili-ip-state') || badgeEl.hasAttribute('data-bili-ip-state')) {
+      if (existing.getAttribute('data-bili-ip-state') === badgeEl.getAttribute('data-bili-ip-state')) {
+        return true;
+      }
+      existing.replaceWith(badgeEl);
+      return true;
+    }
     if (
       existing.textContent === badgeEl.textContent &&
       existing.getAttribute('data-bili-ip-kind') === badgeEl.getAttribute('data-bili-ip-kind') &&

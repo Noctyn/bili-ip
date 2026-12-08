@@ -266,7 +266,7 @@ def run_e2e():
             const card = document.querySelector('.user-card-m-exp.card-loaded');
             const b = card?.querySelector('[data-bili-ip-kind]');
             const inUser = !!card?.querySelector('.user [data-bili-ip-kind]');
-            const nextCls = b?.nextElementSibling?.className || '';
+            const nextCls = (b?.closest('[data-bili-ip-slot]') || b)?.nextElementSibling?.className || '';
             return b ? { kind: b.getAttribute('data-bili-ip-kind'), text: b.textContent.trim(), inUser, nextCls } : null;
         }""")
         print('  Video UP hover card (unauth):', up_hover_unauth)
@@ -704,7 +704,7 @@ def run_e2e():
             const card = document.querySelector('.user-card-m-exp.card-loaded');
             const b = card?.querySelector('[data-bili-ip-kind="home"]');
             const inUser = !!card?.querySelector('.user [data-bili-ip-kind]');
-            const nextCls = b?.nextElementSibling?.className || '';
+            const nextCls = (b?.closest('[data-bili-ip-slot]') || b)?.nextElementSibling?.className || '';
             return b ? { kind: b.getAttribute('data-bili-ip-kind'), text: b.textContent.trim(), inUser, nextCls } : null;
         }""")
         print('  Video UP hover card (auth):', up_hover_auth)

@@ -44,14 +44,15 @@ function extractHoverTargetFromComposedPath(path) {
 export function initHoverCardModule({ openSettings }) {
   const inFlightKeys = new WeakMap();
 
-  function buildCardBadge(res, surface = 'card-row') {
+  function buildCardBadge(res, surface = 'card-row', mid = '') {
     if (res.status === 'loading') {
-      return createIpBadge({ kind: 'loading', surface });
+      return createIpBadge({ kind: 'loading', surface, mid });
     }
     if (res.status === 'ok' && res.location) {
       return createIpBadge({
         kind: 'home',
         location: res.location,
+        mid,
         surface,
         tooltip: `IP属地：${res.location}`,
       });
@@ -59,6 +60,7 @@ export function initHoverCardModule({ openSettings }) {
     if (res.status === 'no_auth' || res.status === 'auth_invalid') {
       return createIpBadge({
         kind: 'auth',
+        mid,
         surface,
         tooltip: '查看个人 IP 属地需要扫码授权 access_key，点击配置',
         onClick: openSettings,
@@ -66,6 +68,7 @@ export function initHoverCardModule({ openSettings }) {
     }
     return createIpBadge({
       kind: 'empty',
+      mid,
       surface,
       tooltip: 'IP属地：未知',
     });
@@ -74,7 +77,11 @@ export function initHoverCardModule({ openSettings }) {
   function isAlreadySettledOrActive(el, root, reqKey) {
     const existing = root.querySelector(`[data-bili-ip-slot="${HOVER_SLOT}"]`);
     if (el.dataset.biliIpKey !== reqKey || !existing) return false;
-    return existing.getAttribute('data-bili-ip-kind') !== 'loading' || inFlightKeys.get(el) === reqKey;
+    const kind =
+      existing.getAttribute('data-bili-ip-kind') ||
+      existing.querySelector('[data-bili-ip-kind]')?.getAttribute('data-bili-ip-kind') ||
+      '';
+    return kind !== 'loading' || inFlightKeys.get(el) === reqKey;
   }
 
   async function updateShadowProfileCard(el) {
@@ -107,12 +114,12 @@ export function initHoverCardModule({ openSettings }) {
 
     const cached = getCachedHomeIp(mid);
     if (cached) {
-      upsertBadge(contentEl, HOVER_SLOT, buildCardBadge(cached, 'card-row'));
+      upsertBadge(contentEl, HOVER_SLOT, buildCardBadge(cached, 'card-row', mid));
       return;
     }
 
     inFlightKeys.set(el, reqKey);
-    upsertBadge(contentEl, HOVER_SLOT, buildCardBadge({ status: 'loading' }, 'card-row'));
+    upsertBadge(contentEl, HOVER_SLOT, buildCardBadge({ status: 'loading' }, 'card-row', mid));
 
     let res;
     try {
@@ -131,7 +138,7 @@ export function initHoverCardModule({ openSettings }) {
 
     const curContent = sr.querySelector('#content');
     if (!curContent) return;
-    upsertBadge(curContent, HOVER_SLOT, buildCardBadge(res, 'card-row'));
+    upsertBadge(curContent, HOVER_SLOT, buildCardBadge(res, 'card-row', mid));
   }
 
   function insertLightBadge(cardEl, infoEl, footerSelector, badge) {
@@ -162,12 +169,12 @@ export function initHoverCardModule({ openSettings }) {
 
     const cached = getCachedHomeIp(mid);
     if (cached) {
-      insertLightBadge(cardEl, infoEl, footerSelector, buildCardBadge(cached, 'card-row'));
+      insertLightBadge(cardEl, infoEl, footerSelector, buildCardBadge(cached, 'card-row', mid));
       return;
     }
 
     inFlightKeys.set(cardEl, reqKey);
-    insertLightBadge(cardEl, infoEl, footerSelector, buildCardBadge({ status: 'loading' }, 'card-row'));
+    insertLightBadge(cardEl, infoEl, footerSelector, buildCardBadge({ status: 'loading' }, 'card-row', mid));
 
     let res;
     try {
@@ -189,7 +196,7 @@ export function initHoverCardModule({ openSettings }) {
       delete cardEl.dataset.biliIpKey;
       return;
     }
-    insertLightBadge(cardEl, curInfo, footerSelector, buildCardBadge(res, 'card-row'));
+    insertLightBadge(cardEl, curInfo, footerSelector, buildCardBadge(res, 'card-row', mid));
   }
 
   function insertPopoverBadge(pop, badge) {
