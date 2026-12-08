@@ -69,20 +69,58 @@ export const BILI_IP_BADGE_CSS = `
   color: #ffffff;
 }
 
-/* Hover Card dedicated metadata row (fixed 18px height prevents layout bounce) */
+/* Hover Card dedicated [IP] chip row (fixed 22px height prevents layout bounce) */
 .bili-ip-badge--card-row {
   display: flex;
   align-items: center;
-  height: 18px;
-  line-height: 18px;
+  width: fit-content;
+  max-width: 100%;
+  height: 22px;
+  line-height: 20px;
   box-sizing: border-box;
-  margin: 6px 0 2px 0;
-  padding: 0;
-  background: transparent;
-  border: none;
+  margin: 8px 0 2px 0;
+  padding: 0 8px 0 5px;
+  border-radius: 5px;
+  background: var(--graph_bg_thin, #f6f7f8);
+  border: 1px solid var(--line_regular, #e3e5e7);
   font-size: 12px;
   font-weight: 400;
   color: var(--text3, #9499a0);
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.bili-ip-card__icon {
+  display: inline-block;
+  flex-shrink: 0;
+  margin-right: 5px;
+  color: var(--text3, #9499a0);
+  transition: color 0.15s ease;
+}
+
+.bili-ip-card__label {
+  color: var(--text3, #9499a0);
+  transition: color 0.15s ease;
+}
+
+.bili-ip-card__val {
+  color: var(--text2, #61666d);
+  font-weight: 500;
+  transition: color 0.15s ease;
+}
+
+.bili-ip-card__val--muted {
+  color: var(--text3, #9499a0);
+  font-weight: 400;
+}
+
+.bili-ip-card__val--auth {
+  color: var(--text2, #61666d);
+  font-weight: 400;
+}
+
+.bili-ip-skeleton--card {
+  width: 34px;
+  height: 10px;
 }
 
 @keyframes bili-ip-shimmer {
@@ -123,9 +161,18 @@ export const BILI_IP_BADGE_CSS = `
 
 .bili-ip-badge--card-row.bili-ip-badge--auth {
   cursor: pointer;
+  border-style: dashed;
 }
 
 .bili-ip-badge--card-row.bili-ip-badge--auth:hover {
+  border-color: rgba(0, 174, 236, 0.55);
+  background: rgba(0, 174, 236, 0.08);
+  color: #00aeec;
+}
+
+.bili-ip-badge--card-row.bili-ip-badge--auth:hover .bili-ip-card__icon,
+.bili-ip-badge--card-row.bili-ip-badge--auth:hover .bili-ip-card__label,
+.bili-ip-badge--card-row.bili-ip-badge--auth:hover .bili-ip-card__val {
   color: #00aeec;
 }
 
@@ -223,6 +270,44 @@ html.bili_dark .bili-ip-skeleton,
     rgba(255, 255, 255, 0.08) 75%
   );
   background-size: 200% 100%;
+}
+
+html.night-mode .bili-ip-badge--card-row,
+html[data-theme="dark"] .bili-ip-badge--card-row,
+html.bili_dark .bili-ip-badge--card-row,
+:host([dark]) .bili-ip-badge--card-row {
+  background: var(--graph_bg_thin, rgba(255, 255, 255, 0.06));
+  border-color: var(--line_regular, rgba(255, 255, 255, 0.12));
+}
+
+html.night-mode .bili-ip-card__icon,
+html[data-theme="dark"] .bili-ip-card__icon,
+html.bili_dark .bili-ip-card__icon,
+:host([dark]) .bili-ip-card__icon,
+html.night-mode .bili-ip-card__label,
+html[data-theme="dark"] .bili-ip-card__label,
+html.bili_dark .bili-ip-card__label,
+:host([dark]) .bili-ip-card__label,
+html.night-mode .bili-ip-card__val--muted,
+html[data-theme="dark"] .bili-ip-card__val--muted,
+html.bili_dark .bili-ip-card__val--muted,
+:host([dark]) .bili-ip-card__val--muted {
+  color: var(--text3, #757a81);
+}
+
+html.night-mode .bili-ip-card__val,
+html[data-theme="dark"] .bili-ip-card__val,
+html.bili_dark .bili-ip-card__val,
+:host([dark]) .bili-ip-card__val {
+  color: var(--text2, #a2a7ae);
+}
+
+html.night-mode .bili-ip-badge--card-row.bili-ip-badge--auth:hover,
+html[data-theme="dark"] .bili-ip-badge--card-row.bili-ip-badge--auth:hover,
+html.bili_dark .bili-ip-badge--card-row.bili-ip-badge--auth:hover,
+:host([dark]) .bili-ip-badge--card-row.bili-ip-badge--auth:hover {
+  border-color: rgba(54, 185, 236, 0.55);
+  background: rgba(54, 185, 236, 0.12);
 }
 
 html.night-mode .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,

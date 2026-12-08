@@ -5,6 +5,45 @@
 import { isHostHydrating } from '../core/hydration.js';
 import { ensureShadowStyle } from './styles.js';
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+function createIpBoxIcon() {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('class', 'bili-ip-card__icon');
+  svg.setAttribute('viewBox', '0 0 18 14');
+  svg.setAttribute('width', '16');
+  svg.setAttribute('height', '12.5');
+  svg.setAttribute('aria-hidden', 'true');
+
+  const rect = document.createElementNS(SVG_NS, 'rect');
+  rect.setAttribute('x', '0.75');
+  rect.setAttribute('y', '0.75');
+  rect.setAttribute('width', '16.5');
+  rect.setAttribute('height', '12.5');
+  rect.setAttribute('rx', '2.6');
+  rect.setAttribute('fill', 'none');
+  rect.setAttribute('stroke', 'currentColor');
+  rect.setAttribute('stroke-width', '1.25');
+
+  const lineI = document.createElementNS(SVG_NS, 'path');
+  lineI.setAttribute('d', 'M5.4 4.1V9.9');
+  lineI.setAttribute('fill', 'none');
+  lineI.setAttribute('stroke', 'currentColor');
+  lineI.setAttribute('stroke-width', '1.35');
+  lineI.setAttribute('stroke-linecap', 'round');
+
+  const lineP = document.createElementNS(SVG_NS, 'path');
+  lineP.setAttribute('d', 'M8.6 9.9V4.1H11.1C12.2 4.1 12.9 4.75 12.9 5.75C12.9 6.75 12.2 7.4 11.1 7.4H8.6');
+  lineP.setAttribute('fill', 'none');
+  lineP.setAttribute('stroke', 'currentColor');
+  lineP.setAttribute('stroke-width', '1.35');
+  lineP.setAttribute('stroke-linecap', 'round');
+  lineP.setAttribute('stroke-linejoin', 'round');
+
+  svg.append(rect, lineI, lineP);
+  return svg;
+}
+
 /**
  * Create a native-looking IP location element (`IP属地：XX`).
  * @param {{
@@ -56,6 +95,38 @@ export function createIpBadge({
         el.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
       }
       el.appendChild(val);
+    }
+  } else if (surface === 'card-row') {
+    el.appendChild(createIpBoxIcon());
+    const lbl = document.createElement('span');
+    lbl.className = 'bili-ip-card__label';
+    lbl.textContent = 'IP属地：';
+    el.appendChild(lbl);
+
+    if (kind === 'loading') {
+      const skel = document.createElement('span');
+      skel.className = 'bili-ip-skeleton bili-ip-skeleton--card';
+      skel.setAttribute('aria-hidden', 'true');
+      el.appendChild(skel);
+      el.title = tooltip || '正在加载 IP 属地...';
+    } else if (kind === 'home' || kind === 'publish') {
+      const val = document.createElement('span');
+      val.className = 'bili-ip-card__val';
+      val.textContent = location;
+      el.appendChild(val);
+      el.title = tooltip || `IP属地：${location}`;
+    } else if (kind === 'empty') {
+      const val = document.createElement('span');
+      val.className = 'bili-ip-card__val bili-ip-card__val--muted';
+      val.textContent = '未知';
+      el.appendChild(val);
+      el.title = tooltip || 'IP属地：未知';
+    } else {
+      const val = document.createElement('span');
+      val.className = 'bili-ip-card__val bili-ip-card__val--auth';
+      val.textContent = '点击扫码授权';
+      el.appendChild(val);
+      el.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
     }
   } else if (kind === 'loading') {
     const lbl = document.createElement('span');
