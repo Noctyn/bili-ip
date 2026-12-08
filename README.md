@@ -32,9 +32,7 @@
 
 <details>
 <summary>设置与扫码授权弹窗截图</summary>
-
-![设置与扫码弹窗](./docs/images/settings-modal.jpg)
-
+<p><img src="./docs/images/settings-modal.jpg" alt="设置与扫码弹窗" /></p>
 </details>
 
 ---
