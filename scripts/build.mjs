@@ -15,7 +15,7 @@ const iconDataUri = `data:image/svg+xml;base64,${Buffer.from(iconSvgCompact, 'ut
 const METADATA = `// ==UserScript==
 // @name         哔哩哔哩网页版 IP 属地
 // @namespace    https://github.com/Noctyn/bili-ip
-// @version      1.3.3
+// @version      1.3.4
 // @description  在 B 站网页版视频、评论、动态、个人主页及用户悬浮名片上显示 IP 属地
 // @author       Noctyn
 // @license      MIT
