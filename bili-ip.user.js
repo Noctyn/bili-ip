@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         哔哩哔哩网页版 IP 属地
 // @namespace    https://github.com/Noctyn/bili-ip
-// @version      1.3.4
+// @version      1.3.5
 // @description  在 B 站网页版视频、评论、动态、个人主页及用户悬浮名片上显示 IP 属地
 // @author       Noctyn
 // @license      MIT
@@ -1147,15 +1147,6 @@
     .bili-header .avatar-panel-popover .bili-ip-popover__val,
     .avatar-panel-popover .bili-ip-popover__val {
       color: var(--text1, #e7e9eb);
-    }
-    .bili-ip-skeleton {
-      background: linear-gradient(
-        90deg,
-        rgba(255, 255, 255, 0.08) 25%,
-        rgba(255, 255, 255, 0.18) 50%,
-        rgba(255, 255, 255, 0.08) 75%
-      );
-      background-size: 200% 100%;
     }
     .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover {
       color: #36b9ec;
@@ -2402,26 +2393,97 @@
 
   const MODAL_HOST_ID = 'bili-ip-settings-modal-host';
 
-  function isBiliDarkTheme() {
-    const html = document.documentElement;
-    if (
-      html.classList.contains('night-mode') ||
-      html.classList.contains('bili_dark') ||
-      html.getAttribute('data-theme') === 'dark'
-    ) {
-      return true;
+  /**
+   * Parse a CSS hex or rgb()/rgba() color string into relative luminance (0..255).
+   * Returns `null` when empty, unparseable, or effectively transparent (`alpha <= 0.01`).
+   * @param {string | null | undefined} colorStr
+   * @returns {number | null}
+   */
+  function parseColorLuminance(colorStr) {
+    if (typeof colorStr !== 'string') return null;
+    const s = colorStr.trim().toLowerCase();
+    if (!s || s === 'transparent' || s === 'none' || s === 'inherit' || s === 'initial') {
+      return null;
     }
-    try {
-      const bg = getComputedStyle(document.body).backgroundColor;
-      const m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)/);
-      if (m) {
-        const lum = 0.2126 * +m[1] + 0.7152 * +m[2] + 0.0722 * +m[3];
-        if (lum < 90) return true;
+
+    let r;
+    let g;
+    let b;
+    let a = 1;
+
+    if (s.startsWith('#')) {
+      const hex = s.slice(1);
+      if (hex.length === 3 || hex.length === 4) {
+        r = parseInt(hex[0] + hex[0], 16);
+        g = parseInt(hex[1] + hex[1], 16);
+        b = parseInt(hex[2] + hex[2], 16);
+        if (hex.length === 4) a = parseInt(hex[3] + hex[3], 16) / 255;
+      } else if (hex.length === 6 || hex.length === 8) {
+        r = parseInt(hex.slice(0, 2), 16);
+        g = parseInt(hex.slice(2, 4), 16);
+        b = parseInt(hex.slice(4, 6), 16);
+        if (hex.length === 8) a = parseInt(hex.slice(6, 8), 16) / 255;
+      } else {
+        return null;
       }
-    } catch {
-      // ignore
+    } else {
+      const m = s.match(
+        /^rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?\s*\)$/
+      );
+      if (!m) return null;
+      r = Number(m[1]);
+      g = Number(m[2]);
+      b = Number(m[3]);
+      if (m[4] !== undefined) {
+        a = m[4].endsWith('%') ? parseFloat(m[4]) / 100 : Number(m[4]);
+      }
     }
-    return typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches;
+
+    if (![r, g, b, a].every(Number.isFinite) || a <= 0.01) {
+      return null;
+    }
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+  function isBiliDarkTheme() {
+    const html = typeof document !== 'undefined' ? document.documentElement : null;
+    if (html) {
+      if (
+        html.classList.contains('night-mode') ||
+        html.classList.contains('bili_dark') ||
+        html.getAttribute('data-theme') === 'dark'
+      ) {
+        return true;
+      }
+      if (html.getAttribute('data-theme') === 'light') {
+        return false;
+      }
+
+      try {
+        const bg1Lum = parseColorLuminance(getComputedStyle(html).getPropertyValue('--bg1'));
+        if (bg1Lum !== null) return bg1Lum < 128;
+      } catch {
+        // ignore
+      }
+    }
+
+    if (typeof document !== 'undefined') {
+      for (const el of [document.body, document.documentElement]) {
+        if (!el) continue;
+        try {
+          const lum = parseColorLuminance(getComputedStyle(el).backgroundColor);
+          if (lum !== null) return lum < 128;
+        } catch {
+          // ignore
+        }
+      }
+
+      const cm = (document.cookie || '').match(/(?:^|;\s*)theme_style=(dark|light)\b/i);
+      if (cm) return cm[1].toLowerCase() === 'dark';
+    }
+
+    return Boolean(
+      typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
+    );
   }
 
   const MODAL_CSS = `
@@ -2933,7 +2995,7 @@
       if (opts.onChanged) opts.onChanged();
     });
     const ver = document.createElement('span');
-    ver.textContent = 'Bili IP v1.3.4';
+    ver.textContent = 'Bili IP v1.3.5';
     footer.append(cacheBtn, ver);
     panel.appendChild(footer);
 

@@ -21,6 +21,7 @@ import {
   isDocumentHydrating,
   createHydrationGate,
 } from '../src/core/hydration.js';
+import { parseColorLuminance } from '../src/ui/settingsModal.js';
 
 test('md5 & appSign match bilibili-API-collect/docs/misc/sign/APP.md exact vector', () => {
   assert.equal(md5('hello'), '5d41402abc4b2a76b9719d911017c592');
@@ -352,4 +353,16 @@ test('getCachedHomeIp returns no_auth, null on miss, and ok synchronously when c
   assert.deepEqual(getCachedHomeIp('946974'), { status: 'ok', location: '浙江' });
   sharedCache.clear();
   saveSettings({ accessKey: '' });
+});
+
+test('parseColorLuminance distinguishes light, dark, and ignores transparent colors', () => {
+  assert.ok(parseColorLuminance('#fff') > 250);
+  assert.ok(parseColorLuminance('#FFFFFF') > 250);
+  assert.ok(parseColorLuminance('rgb(241, 242, 243)') > 200);
+  assert.ok(parseColorLuminance('#17181a') < 40);
+  assert.ok(parseColorLuminance('rgb(10, 11, 12)') < 40);
+  assert.ok(parseColorLuminance('rgba(23, 24, 26, 0.9)') < 40);
+  assert.equal(parseColorLuminance('rgba(0, 0, 0, 0)'), null);
+  assert.equal(parseColorLuminance('transparent'), null);
+  assert.equal(parseColorLuminance(''), null);
 });

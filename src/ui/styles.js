@@ -244,15 +244,6 @@ html.bili_dark .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
   .avatar-panel-popover .bili-ip-popover__val {
     color: var(--text1, #e7e9eb);
   }
-  .bili-ip-skeleton {
-    background: linear-gradient(
-      90deg,
-      rgba(255, 255, 255, 0.08) 25%,
-      rgba(255, 255, 255, 0.18) 50%,
-      rgba(255, 255, 255, 0.08) 75%
-    );
-    background-size: 200% 100%;
-  }
   .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover {
     color: #36b9ec;
   }
