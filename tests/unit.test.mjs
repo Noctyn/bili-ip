@@ -14,7 +14,13 @@ import {
 } from '../src/core/protobuf.js';
 import { TtlCache, RequestQueue, sharedCache } from '../src/core/cache.js';
 import { saveSettings } from '../src/core/gm.js';
-import { parseSpaceTagLocation, getCachedHomeIp } from '../src/core/api.js';
+import {
+  parseSpaceTagLocation,
+  getCachedHomeIp,
+  generateBuvid,
+  getOrCreateBuvid,
+  generateBiliTraceId,
+} from '../src/core/api.js';
 import { passiveStore } from '../src/core/interceptor.js';
 import {
   isHostHydrating,
@@ -365,4 +371,26 @@ test('parseColorLuminance distinguishes light, dark, and ignores transparent col
   assert.equal(parseColorLuminance('rgba(0, 0, 0, 0)'), null);
   assert.equal(parseColorLuminance('transparent'), null);
   assert.equal(parseColorLuminance(''), null);
+});
+
+test('generateBuvid, getOrCreateBuvid, and generateBiliTraceId match official format and persist', () => {
+  const b1 = generateBuvid();
+  const b2 = generateBuvid();
+  assert.match(b1, /^XY[0-9A-F]{35}$/);
+  assert.match(b2, /^XY[0-9A-F]{35}$/);
+  assert.notEqual(b1, b2);
+  assert.equal(b1[2], b1[7]);
+  assert.equal(b1[3], b1[17]);
+  assert.equal(b1[4], b1[27]);
+
+  const p1 = getOrCreateBuvid();
+  const p2 = getOrCreateBuvid();
+  assert.match(p1, /^XY[0-9A-F]{35}$/);
+  assert.equal(p1, p2);
+
+  const t1 = generateBiliTraceId();
+  const t2 = generateBiliTraceId();
+  assert.match(t1, /^[0-9a-f]{32}:[0-9a-f]{16}:0:0$/);
+  assert.match(t2, /^[0-9a-f]{32}:[0-9a-f]{16}:0:0$/);
+  assert.notEqual(t1, t2);
 });

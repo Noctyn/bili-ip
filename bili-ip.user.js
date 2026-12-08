@@ -1989,6 +1989,64 @@
   const APP_UA =
     'Mozilla/5.0 BiliDroid/9.22.0 (bbcallen@gmail.com) os/android model/Pixel 7 mobi_app/android build/9220300 channel/bili innerVer/9220310 osVer/14 network/2';
 
+  const BUVID_CACHE_KEY = 'bili_ip_buvid_v1';
+  const BUVID_RE = /^XY[0-9A-F]{35}$/;
+  let cachedBuvid = '';
+
+  function randomHex(length) {
+    const byteCount = Math.ceil(length / 2);
+    let hex = '';
+    if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.getRandomValues === 'function') {
+      const bytes = new Uint8Array(byteCount);
+      globalThis.crypto.getRandomValues(bytes);
+      for (let i = 0; i < bytes.length; i += 1) {
+        hex += bytes[i].toString(16).padStart(2, '0');
+      }
+    } else {
+      for (let i = 0; i < byteCount; i += 1) {
+        hex += Math.floor(Math.random() * 256).toString(16).padStart(2, '0');
+      }
+    }
+    return hex.slice(0, length);
+  }
+
+  /**
+   * Generate a 37-char Bilibili Android `XY` buvid matching official checksum positions.
+   * @returns {string}
+   */
+  function generateBuvid() {
+    const hash = md5(`${randomHex(32)}|${Date.now()}`).toUpperCase();
+    return `XY${hash[2]}${hash[12]}${hash[22]}${hash}`;
+  }
+
+  /**
+   * Return a persisted per-install Android `XY` buvid, generating and caching one on first use.
+   * @returns {string}
+   */
+  function getOrCreateBuvid() {
+    if (BUVID_RE.test(cachedBuvid)) {
+      return cachedBuvid;
+    }
+    const stored = String(gmGet(BUVID_CACHE_KEY, '') || '').trim();
+    if (BUVID_RE.test(stored)) {
+      cachedBuvid = stored;
+      return stored;
+    }
+    const next = generateBuvid();
+    cachedBuvid = next;
+    gmSet(BUVID_CACHE_KEY, next);
+    return next;
+  }
+
+  /**
+   * Generate a per-request `x-bili-trace-id` header (`32hex:16hex:0:0`).
+   * @returns {string}
+   */
+  function generateBiliTraceId() {
+    const tsHex = Math.floor(Date.now() / 1000).toString(16).padStart(8, '0').slice(-8);
+    return `${randomHex(24)}${tsHex}:${randomHex(8)}${tsHex}:0:0`;
+  }
+
   function parseJsonSafe(text) {
     try {
       return JSON.parse(text);
@@ -2323,7 +2381,7 @@
       const again = sharedCache.get(cacheKey);
       if (typeof again === 'string') return again;
 
-      const buvid = 'XY1234567890ABCDEF1234567890ABCDEF123';
+      const buvid = getOrCreateBuvid();
       const metadataBin = new Uint8Array([
         ...pbStr(1, accessKey),
         ...pbStr(2, 'android'),
@@ -2373,7 +2431,7 @@
             'x-bili-aurora-eid': '',
             'x-bili-mid': '0',
             'x-bili-aurora-zone': '',
-            'x-bili-trace-id': '11111111111111111111111111111111:1111111111111111:0:0',
+            'x-bili-trace-id': generateBiliTraceId(),
             'buvid': buvid,
             'bili-http-engine': 'cronet',
           },
