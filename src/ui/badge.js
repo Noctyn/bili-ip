@@ -8,7 +8,7 @@ import { ensureShadowStyle } from './styles.js';
 /**
  * Create a native-looking IP location element (`IP属地：XX`).
  * @param {{
- *   kind: 'home' | 'publish' | 'auth',
+ *   kind: 'home' | 'publish' | 'auth' | 'loading' | 'empty',
  *   location?: string,
  *   tooltip?: string,
  *   surface?: 'inline' | 'video-meta' | 'banner' | 'card-row' | 'popover-row',
@@ -35,16 +35,40 @@ export function createIpBadge({
     const lbl = document.createElement('span');
     lbl.className = 'bili-ip-popover__label';
     lbl.textContent = 'IP属地:';
-    const val = document.createElement('span');
-    val.className = 'bili-ip-popover__val';
-    if (kind === 'home' || kind === 'publish') {
-      val.textContent = location;
-      el.title = tooltip || `IP属地：${location}`;
+    el.appendChild(lbl);
+    if (kind === 'loading') {
+      const skel = document.createElement('span');
+      skel.className = 'bili-ip-skeleton bili-ip-skeleton--inline';
+      skel.setAttribute('aria-hidden', 'true');
+      el.appendChild(skel);
+      el.title = tooltip || '正在加载 IP 属地...';
     } else {
-      val.textContent = '需授权';
-      el.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
+      const val = document.createElement('span');
+      val.className = 'bili-ip-popover__val';
+      if (kind === 'home' || kind === 'publish') {
+        val.textContent = location;
+        el.title = tooltip || `IP属地：${location}`;
+      } else if (kind === 'empty') {
+        val.textContent = '未知';
+        el.title = tooltip || 'IP属地：未知';
+      } else {
+        val.textContent = '需授权';
+        el.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
+      }
+      el.appendChild(val);
     }
-    el.append(lbl, val);
+  } else if (kind === 'loading') {
+    const lbl = document.createElement('span');
+    lbl.className = 'bili-ip-loading-label';
+    lbl.textContent = 'IP属地：';
+    const skel = document.createElement('span');
+    skel.className = 'bili-ip-skeleton';
+    skel.setAttribute('aria-hidden', 'true');
+    el.append(lbl, skel);
+    el.title = tooltip || '正在加载 IP 属地...';
+  } else if (kind === 'empty') {
+    el.textContent = 'IP属地：未知';
+    el.title = tooltip || 'IP属地：未知';
   } else if (kind === 'home' || kind === 'publish') {
     el.textContent = `IP属地：${location}`;
     el.title = tooltip || `IP属地：${location}`;

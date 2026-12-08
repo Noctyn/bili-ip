@@ -12,8 +12,9 @@ import {
   grpcFrame,
   extractDynDetailLocationFromGrpc,
 } from '../src/core/protobuf.js';
-import { TtlCache, RequestQueue } from '../src/core/cache.js';
-import { parseSpaceTagLocation } from '../src/core/api.js';
+import { TtlCache, RequestQueue, sharedCache } from '../src/core/cache.js';
+import { saveSettings } from '../src/core/gm.js';
+import { parseSpaceTagLocation, getCachedHomeIp } from '../src/core/api.js';
 import { passiveStore } from '../src/core/interceptor.js';
 import {
   isHostHydrating,
@@ -337,4 +338,18 @@ test('hydration gate: non-SSR complete page starts settle timer on first check a
   assert.equal(gate.canInject(child), false);
   clock = 5600;
   assert.equal(gate.canInject(child), true);
+});
+
+test('getCachedHomeIp returns no_auth, null on miss, and ok synchronously when cached', () => {
+  sharedCache.clear();
+  saveSettings({ accessKey: '' });
+  assert.deepEqual(getCachedHomeIp('946974'), { status: 'no_auth', location: '' });
+
+  saveSettings({ accessKey: 'mock_key_abc' });
+  assert.equal(getCachedHomeIp('946974'), null);
+
+  sharedCache.set('home:946974', { status: 'ok', location: '浙江' }, 60000);
+  assert.deepEqual(getCachedHomeIp('946974'), { status: 'ok', location: '浙江' });
+  sharedCache.clear();
+  saveSettings({ accessKey: '' });
 });

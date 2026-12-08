@@ -22,8 +22,36 @@ const docRef = typeof document !== 'undefined' ? document : null;
 const hydrationGate = createHydrationGate({ win: pageWindow, doc: docRef });
 
 let modules = [];
+let hoverCardMod = null;
 let refreshScheduled = false;
 let domBootstrapped = false;
+
+const HOVER_CARD_FAST_SELECTOR =
+  'bili-user-profile, .bili-user-profile, .user-card-m-exp, .user-card-m, .avatar-panel-popover';
+
+function mutationsTouchHoverCard(records) {
+  if (!hoverCardMod || !Array.isArray(records)) return false;
+  for (const rec of records) {
+    try {
+      const target = rec.target;
+      if (target && target.nodeType === 1 && target.closest?.(HOVER_CARD_FAST_SELECTOR)) {
+        return true;
+      }
+      for (const node of rec.addedNodes || []) {
+        if (
+          node &&
+          node.nodeType === 1 &&
+          (node.matches?.(HOVER_CARD_FAST_SELECTOR) || node.querySelector?.(HOVER_CARD_FAST_SELECTOR))
+        ) {
+          return true;
+        }
+      }
+    } catch {
+      // ignore detached node selector errors
+    }
+  }
+  return false;
+}
 
 function refreshAll() {
   if (!domBootstrapped || isDocumentHydrating(pageWindow, docRef)) return;
@@ -95,9 +123,10 @@ function bootstrapDom() {
   injectGlobalStyle();
 
   const ctx = { openSettings };
+  hoverCardMod = initHoverCardModule(ctx);
   modules = [
     initSpaceModule(ctx),
-    initHoverCardModule(ctx),
+    hoverCardMod,
     initCommentsModule(ctx),
     initVideoModule(ctx),
     initDynamicModule(ctx),
@@ -107,7 +136,16 @@ function bootstrapDom() {
 
   const rootTarget = document.body || document.documentElement;
   if (rootTarget) {
-    const mo = new MutationObserver(() => scheduleRefresh());
+    const mo = new MutationObserver((records) => {
+      if (mutationsTouchHoverCard(records) && !isDocumentHydrating(pageWindow, docRef)) {
+        try {
+          hoverCardMod.refresh();
+        } catch {
+          // keep observer resilient
+        }
+      }
+      scheduleRefresh();
+    });
     mo.observe(rootTarget, { childList: true, subtree: true });
   }
 

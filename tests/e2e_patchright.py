@@ -70,6 +70,8 @@ def make_http_handler(mock_state):
 
         # Optional mock for app.bilibili.com/x/v2/space when testing authenticated Home IP rendering
         if mock_state['mock_space_tag'] and 'app.bilibili.com/x/v2/space' in url and 'access_key=' in url:
+            if mock_state.get('space_delay_s', 0) > 0:
+                time.sleep(mock_state['space_delay_s'])
             qs = urllib.parse.parse_qs(urllib.parse.urlparse(url).query)
             vmid = qs.get('vmid', ['0'])[0]
             loc_map = {'946974': '浙江', '19803170': '上海', '3494379073309365': '广东'}
@@ -166,7 +168,7 @@ def assert_navbar_intact(page, label):
 def run_e2e():
     cookies = load_cookies()
     userscript_code = SCRIPT_PATH.read_text(encoding='utf-8')
-    mock_state = {'mock_space_tag': False}
+    mock_state = {'mock_space_tag': False, 'space_delay_s': 0.0}
     store = {}
 
     shared_store = {}
@@ -677,7 +679,7 @@ def run_e2e():
         page.wait_for_timeout(300)
 
         # ==========================================================
-        # 7. VIDEO UP HOVER CARD (Authenticated mocked Home IP)
+        # 7. VIDEO UP HOVER CARD + ZERO-BOUNCE SHIMMER ON DYNAMIC CARD
         # ==========================================================
         print('[7] Testing Video UP Hover Card Authenticated (BV1bLkWzBEx3)...')
         page.goto('https://www.bilibili.com/video/BV1bLkWzBEx3', wait_until='domcontentloaded', timeout=30000)
@@ -710,6 +712,88 @@ def run_e2e():
             f'Expected authenticated IP属地：浙江 above .btn-box on video UP hover card, got {up_hover_auth}'
         )
         page.screenshot(path=str(ARTIFACTS_DIR / '01c_video_up_hover_card.png'))
+
+        print('[7b] Testing Zero-Bounce Loading Shimmer on .bili-user-profile (t.bilibili.com)...')
+        shared_store.pop('bili_ip_cache_v1', None)
+        bounce_page = ctx.new_page()
+        bounce_page.on('pageerror', lambda err: page_errors.append(str(err)))
+        bounce_page.add_init_script(f"window.__BILI_IP_SHARED_INIT__ = {json.dumps(shared_store, ensure_ascii=False)};")
+        bounce_page.add_init_script("""
+        (() => {
+          if (location.hostname === 't.bilibili.com') {
+            try { localStorage.removeItem('__bili_ip_test__bili_ip_cache_v1'); } catch {}
+          }
+          const st = { sawLoading: false, loadingHeight: null, loadedHeight: null, log: [] };
+          const save = () => {
+            if (document.documentElement) {
+              document.documentElement.dataset.biliIpBounceCheck = JSON.stringify(st);
+            }
+          };
+          const inspect = () => {
+            const card = document.querySelector('.bili-user-profile');
+            if (!card) return false;
+            const b = card.querySelector('[data-bili-ip-kind]');
+            const kind = b ? b.getAttribute('data-bili-ip-kind') : null;
+            const h = Math.round(card.getBoundingClientRect().height * 10) / 10;
+            st.log.push([Math.round(performance.now()), kind, h]);
+            save();
+            if (kind === 'loading' && h > 0 && !st.sawLoading) {
+              st.sawLoading = true;
+              st.loadingHeight = h;
+              save();
+            } else if (kind === 'home' && h > 0) {
+              st.loadedHeight = h;
+              save();
+              return true;
+            }
+            return false;
+          };
+          document.addEventListener('DOMContentLoaded', () => {
+            const mo = new MutationObserver(() => {
+              if (inspect()) mo.disconnect();
+            });
+            mo.observe(document.body || document.documentElement, {
+              childList: true,
+              subtree: true,
+              attributes: true,
+              attributeFilter: ['style', 'class', 'data-bili-ip-kind'],
+            });
+          }, { once: true });
+        })();
+        """)
+        mock_state['space_delay_s'] = 1.4
+        try:
+            bounce_page.goto('https://t.bilibili.com/', wait_until='load', timeout=30000)
+            bounce_page.wait_for_selector('.bili-dyn-item__avatar, .bili-dyn-title__text', timeout=15000)
+            bounce_page.wait_for_timeout(1300)
+            dyn_box = bounce_page.evaluate("""() => {
+                const el = document.querySelector('.bili-dyn-item__avatar, .bili-dyn-title__text');
+                if (!el) return null;
+                const r = el.getBoundingClientRect();
+                return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+            }""")
+            assert dyn_box is not None
+            bounce_page.mouse.move(dyn_box['x'], dyn_box['y'])
+            bounce_page.wait_for_function(
+                "() => !!document.querySelector('.bili-user-profile [data-bili-ip-kind=\"home\"]')",
+                timeout=10000,
+            )
+            bounce = bounce_page.evaluate("""() => {
+                try {
+                    const raw = document.documentElement?.dataset?.biliIpBounceCheck;
+                    return raw ? JSON.parse(raw) : null;
+                } catch { return null; }
+            }""")
+            print('  .bili-user-profile zero-bounce check:', bounce)
+            assert bounce and bounce['sawLoading'] and bounce['loadingHeight'] and bounce['loadedHeight'], (
+                f'Expected loading skeleton transition on uncached .bili-user-profile, got {bounce}'
+            )
+            assert abs(bounce['loadedHeight'] - bounce['loadingHeight']) <= 1, (
+                f'Hover card height bounced during load: {bounce}'
+            )
+        finally:
+            mock_state['space_delay_s'] = 0.0
+            bounce_page.close()
 
         print('Page runtime errors:', page_errors)
         assert len(page_errors) == 0, f'Unexpected page errors: {page_errors}'

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Bilibili IP 属地显示
 // @namespace    https://github.com/Noctyn/bili-ip
-// @version      1.3.1
+// @version      1.3.2
 // @description  参照哔哩哔哩 App 展示方式，为网页版个人主页、用户名片、视频详情、评论区及动态/专栏显示原生风格 IP 属地
 // @author       Noctyn
 // @license      MIT
@@ -973,18 +973,56 @@
     color: #ffffff;
   }
 
-  /* Hover Card dedicated metadata row */
+  /* Hover Card dedicated metadata row (fixed 18px height prevents layout bounce) */
   .bili-ip-badge--card-row {
     display: flex;
     align-items: center;
+    height: 18px;
+    line-height: 18px;
+    box-sizing: border-box;
     margin: 6px 0 2px 0;
     padding: 0;
     background: transparent;
     border: none;
     font-size: 12px;
-    line-height: 18px;
     font-weight: 400;
     color: var(--text3, #9499a0);
+  }
+
+  @keyframes bili-ip-shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+
+  .bili-ip-loading-label {
+    color: var(--text3, #9499a0);
+  }
+
+  .bili-ip-skeleton {
+    display: inline-block;
+    width: 38px;
+    height: 11px;
+    border-radius: 3px;
+    vertical-align: middle;
+    background: linear-gradient(
+      90deg,
+      rgba(148, 153, 160, 0.16) 25%,
+      rgba(148, 153, 160, 0.32) 50%,
+      rgba(148, 153, 160, 0.16) 75%
+    );
+    background-size: 200% 100%;
+    animation: bili-ip-shimmer 1.2s ease-in-out infinite;
+  }
+
+  .bili-ip-skeleton--inline {
+    width: 28px;
+    height: 11px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bili-ip-skeleton {
+      animation: none;
+    }
   }
 
   .bili-ip-badge--card-row.bili-ip-badge--auth {
@@ -1060,6 +1098,19 @@
     color: var(--text1, #e7e9eb);
   }
 
+  html.night-mode .bili-ip-skeleton,
+  html[data-theme="dark"] .bili-ip-skeleton,
+  html.bili_dark .bili-ip-skeleton,
+  :host([dark]) .bili-ip-skeleton {
+    background: linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.08) 25%,
+      rgba(255, 255, 255, 0.18) 50%,
+      rgba(255, 255, 255, 0.08) 75%
+    );
+    background-size: 200% 100%;
+  }
+
   html.night-mode .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
   html[data-theme="dark"] .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
   html.bili_dark .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
@@ -1076,6 +1127,15 @@
     }
     .bili-ip-popover__val {
       color: var(--text1, #e7e9eb);
+    }
+    .bili-ip-skeleton {
+      background: linear-gradient(
+        90deg,
+        rgba(255, 255, 255, 0.08) 25%,
+        rgba(255, 255, 255, 0.18) 50%,
+        rgba(255, 255, 255, 0.08) 75%
+      );
+      background-size: 200% 100%;
     }
     .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover {
       color: #36b9ec;
@@ -1824,6 +1884,25 @@
       }
     }
     return '';
+  }
+
+  /**
+   * Synchronously check whether Home IP is already resolved in cache or auth is absent.
+   * Returns `null` when an async `fetchHomeIp` call is needed.
+   * @param {string | number} mid
+   * @returns {{ status: string, location: string } | null}
+   */
+  function getCachedHomeIp(mid) {
+    const midStr = String(mid || '').trim();
+    if (!midStr || !/^\d+$/.test(midStr)) {
+      return null;
+    }
+    const accessKey = (getSettings().accessKey || '').trim();
+    if (!accessKey) {
+      return { status: 'no_auth', location: '' };
+    }
+    const cached = sharedCache.get(`home:${midStr}`);
+    return cached && typeof cached === 'object' ? cached : null;
   }
 
   /**
@@ -2834,7 +2913,7 @@
       if (opts.onChanged) opts.onChanged();
     });
     const ver = document.createElement('span');
-    ver.textContent = 'bili-ip v1.3.1';
+    ver.textContent = 'bili-ip v1.3.2';
     footer.append(cacheBtn, ver);
     panel.appendChild(footer);
 
@@ -2850,7 +2929,7 @@
   /**
    * Create a native-looking IP location element (`IP属地：XX`).
    * @param {{
-   *   kind: 'home' | 'publish' | 'auth',
+   *   kind: 'home' | 'publish' | 'auth' | 'loading' | 'empty',
    *   location?: string,
    *   tooltip?: string,
    *   surface?: 'inline' | 'video-meta' | 'banner' | 'card-row' | 'popover-row',
@@ -2877,16 +2956,40 @@
       const lbl = document.createElement('span');
       lbl.className = 'bili-ip-popover__label';
       lbl.textContent = 'IP属地:';
-      const val = document.createElement('span');
-      val.className = 'bili-ip-popover__val';
-      if (kind === 'home' || kind === 'publish') {
-        val.textContent = location;
-        el.title = tooltip || `IP属地：${location}`;
+      el.appendChild(lbl);
+      if (kind === 'loading') {
+        const skel = document.createElement('span');
+        skel.className = 'bili-ip-skeleton bili-ip-skeleton--inline';
+        skel.setAttribute('aria-hidden', 'true');
+        el.appendChild(skel);
+        el.title = tooltip || '正在加载 IP 属地...';
       } else {
-        val.textContent = '需授权';
-        el.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
+        const val = document.createElement('span');
+        val.className = 'bili-ip-popover__val';
+        if (kind === 'home' || kind === 'publish') {
+          val.textContent = location;
+          el.title = tooltip || `IP属地：${location}`;
+        } else if (kind === 'empty') {
+          val.textContent = '未知';
+          el.title = tooltip || 'IP属地：未知';
+        } else {
+          val.textContent = '需授权';
+          el.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
+        }
+        el.appendChild(val);
       }
-      el.append(lbl, val);
+    } else if (kind === 'loading') {
+      const lbl = document.createElement('span');
+      lbl.className = 'bili-ip-loading-label';
+      lbl.textContent = 'IP属地：';
+      const skel = document.createElement('span');
+      skel.className = 'bili-ip-skeleton';
+      skel.setAttribute('aria-hidden', 'true');
+      el.append(lbl, skel);
+      el.title = tooltip || '正在加载 IP 属地...';
+    } else if (kind === 'empty') {
+      el.textContent = 'IP属地：未知';
+      el.title = tooltip || 'IP属地：未知';
     } else if (kind === 'home' || kind === 'publish') {
       el.textContent = `IP属地：${location}`;
       el.title = tooltip || `IP属地：${location}`;
@@ -3091,14 +3194,40 @@
    * 3. `.user-card-m-exp` / `.user-card-m` (video page UP hover card)
    * 4. `.avatar-panel-popover` (top navbar self avatar hover card)
    *
-   * Injects a dedicated metadata row (`surface: 'card-row'`) inside the card body
-   * rather than crowding the username/VIP header line.
+   * Uses parallel prefetch, synchronous cache hits, and a fixed-height loading shimmer
+   * placeholder so hover cards never bounce or jump vertically.
    */
 
   const HOVER_SLOT = 'hover-home-ip';
   const observedShadows = new WeakSet();
+
+  function extractHoverTargetFromComposedPath(path) {
+    for (const node of path || []) {
+      if (!node || node.nodeType !== 1) continue;
+      if (typeof node.getAttribute === 'function') {
+        const pid = node.getAttribute('data-user-profile-id');
+        if (pid && /^\d+$/.test(pid)) return { mid: pid, el: node };
+        const href = node.getAttribute('href');
+        if (href && href.includes('space.bilibili.com/')) {
+          const mid = extractMidFromUrl(href);
+          if (mid) return { mid, el: node };
+        }
+      }
+      if (node.classList?.contains('header-avatar-wrap')) {
+        const popLink = node.querySelector('.avatar-panel-popover a[href*="space.bilibili.com/"]');
+        const mid = extractMidFromUrl(popLink?.getAttribute('href') || '');
+        if (mid) return { mid, el: node };
+      }
+    }
+    return null;
+  }
   function initHoverCardModule({ openSettings }) {
+    const inFlightKeys = new WeakMap();
+
     function buildCardBadge(res, surface = 'card-row') {
+      if (res.status === 'loading') {
+        return createIpBadge({ kind: 'loading', surface });
+      }
       if (res.status === 'ok' && res.location) {
         return createIpBadge({
           kind: 'home',
@@ -3115,7 +3244,17 @@
           onClick: openSettings,
         });
       }
-      return null;
+      return createIpBadge({
+        kind: 'empty',
+        surface,
+        tooltip: 'IP属地：未知',
+      });
+    }
+
+    function isAlreadySettledOrActive(el, root, reqKey) {
+      const existing = root.querySelector(`[data-bili-ip-slot="${HOVER_SLOT}"]`);
+      if (el.dataset.biliIpKey !== reqKey || !existing) return false;
+      return existing.getAttribute('data-bili-ip-kind') !== 'loading' || inFlightKeys.get(el) === reqKey;
     }
 
     async function updateShadowProfileCard(el) {
@@ -3143,12 +3282,25 @@
       if (!mid) return;
 
       const reqKey = `${mid}|${settings.accessKey ? '1' : '0'}`;
-      if (el.dataset.biliIpKey === reqKey && sr.querySelector(`[data-bili-ip-slot="${HOVER_SLOT}"]`)) {
-        return;
-      }
+      if (isAlreadySettledOrActive(el, sr, reqKey)) return;
       el.dataset.biliIpKey = reqKey;
 
-      const res = await fetchHomeIp(mid);
+      const cached = getCachedHomeIp(mid);
+      if (cached) {
+        upsertBadge(contentEl, HOVER_SLOT, buildCardBadge(cached, 'card-row'));
+        return;
+      }
+
+      inFlightKeys.set(el, reqKey);
+      upsertBadge(contentEl, HOVER_SLOT, buildCardBadge({ status: 'loading' }, 'card-row'));
+
+      let res;
+      try {
+        res = await fetchHomeIp(mid);
+      } finally {
+        if (inFlightKeys.get(el) === reqKey) inFlightKeys.delete(el);
+      }
+
       if (!el.isConnected || isHostHydrating(el)) {
         delete el.dataset.biliIpKey;
         return;
@@ -3159,13 +3311,15 @@
 
       const curContent = sr.querySelector('#content');
       if (!curContent) return;
+      upsertBadge(curContent, HOVER_SLOT, buildCardBadge(res, 'card-row'));
+    }
 
-      const badge = buildCardBadge(res);
-      if (badge) {
-        upsertBadge(curContent, HOVER_SLOT, badge);
-      } else {
-        removeBadge(sr, HOVER_SLOT);
-      }
+    function insertLightBadge(cardEl, infoEl, footerSelector, badge) {
+      const footerEl = infoEl.querySelector(footerSelector);
+      const ok = footerEl
+        ? upsertBadge(footerEl, HOVER_SLOT, badge, { mode: 'before' })
+        : upsertBadge(infoEl, HOVER_SLOT, badge);
+      if (!ok) delete cardEl.dataset.biliIpKey;
     }
 
     async function updateLightDomProfileCard(cardEl, { infoSelector, linkSelector, footerSelector }) {
@@ -3183,12 +3337,25 @@
       if (!mid) return;
 
       const reqKey = `${mid}|${settings.accessKey ? '1' : '0'}`;
-      if (cardEl.dataset.biliIpKey === reqKey && cardEl.querySelector(`[data-bili-ip-slot="${HOVER_SLOT}"]`)) {
-        return;
-      }
+      if (isAlreadySettledOrActive(cardEl, cardEl, reqKey)) return;
       cardEl.dataset.biliIpKey = reqKey;
 
-      const res = await fetchHomeIp(mid);
+      const cached = getCachedHomeIp(mid);
+      if (cached) {
+        insertLightBadge(cardEl, infoEl, footerSelector, buildCardBadge(cached, 'card-row'));
+        return;
+      }
+
+      inFlightKeys.set(cardEl, reqKey);
+      insertLightBadge(cardEl, infoEl, footerSelector, buildCardBadge({ status: 'loading' }, 'card-row'));
+
+      let res;
+      try {
+        res = await fetchHomeIp(mid);
+      } finally {
+        if (inFlightKeys.get(cardEl) === reqKey) inFlightKeys.delete(cardEl);
+      }
+
       if (!cardEl.isConnected) {
         delete cardEl.dataset.biliIpKey;
         return;
@@ -3202,17 +3369,25 @@
         delete cardEl.dataset.biliIpKey;
         return;
       }
-      const footerEl = curInfo.querySelector(footerSelector);
+      insertLightBadge(cardEl, curInfo, footerSelector, buildCardBadge(res, 'card-row'));
+    }
 
-      const badge = buildCardBadge(res);
-      if (badge) {
-        const ok = footerEl
-          ? upsertBadge(footerEl, HOVER_SLOT, badge, { mode: 'before' })
-          : upsertBadge(curInfo, HOVER_SLOT, badge);
-        if (!ok) delete cardEl.dataset.biliIpKey;
+    function insertPopoverBadge(pop, badge) {
+      const coinsEl = pop.querySelector('.coins-item');
+      const countsEl = pop.querySelector('.counts-item');
+      let ok = false;
+      if (coinsEl) {
+        const links = coinsEl.querySelectorAll('a');
+        const lastLink = links.length ? links[links.length - 1] : null;
+        ok = lastLink
+          ? upsertBadge(lastLink, HOVER_SLOT, badge, { mode: 'after' })
+          : upsertBadge(coinsEl, HOVER_SLOT, badge);
+      } else if (countsEl) {
+        ok = upsertBadge(countsEl, HOVER_SLOT, badge, { mode: 'before' });
       } else {
-        removeBadge(cardEl, HOVER_SLOT);
+        ok = upsertBadge(pop, HOVER_SLOT, badge);
       }
+      if (!ok) delete pop.dataset.biliIpKey;
     }
 
     async function updateAvatarPanelPopover(pop) {
@@ -3231,37 +3406,30 @@
       if (!mid) return;
 
       const reqKey = `${mid}|${settings.accessKey ? '1' : '0'}`;
-      if (pop.dataset.biliIpKey === reqKey && pop.querySelector(`[data-bili-ip-slot="${HOVER_SLOT}"]`)) {
-        return;
-      }
+      if (isAlreadySettledOrActive(pop, pop, reqKey)) return;
       pop.dataset.biliIpKey = reqKey;
 
-      const res = await fetchHomeIp(mid);
+      const cached = getCachedHomeIp(mid);
+      if (cached) {
+        insertPopoverBadge(pop, buildCardBadge(cached, 'popover-row'));
+        return;
+      }
+
+      inFlightKeys.set(pop, reqKey);
+      insertPopoverBadge(pop, buildCardBadge({ status: 'loading' }, 'popover-row'));
+
+      let res;
+      try {
+        res = await fetchHomeIp(mid);
+      } finally {
+        if (inFlightKeys.get(pop) === reqKey) inFlightKeys.delete(pop);
+      }
+
       if (!pop.isConnected || isHostHydrating(pop)) {
         delete pop.dataset.biliIpKey;
         return;
       }
-
-      const badge = buildCardBadge(res, 'popover-row');
-      if (badge) {
-        const coinsEl = pop.querySelector('.coins-item');
-        const countsEl = pop.querySelector('.counts-item');
-        let ok = false;
-        if (coinsEl) {
-          const links = coinsEl.querySelectorAll('a');
-          const lastLink = links.length ? links[links.length - 1] : null;
-          ok = lastLink
-            ? upsertBadge(lastLink, HOVER_SLOT, badge, { mode: 'after' })
-            : upsertBadge(coinsEl, HOVER_SLOT, badge);
-        } else if (countsEl) {
-          ok = upsertBadge(countsEl, HOVER_SLOT, badge, { mode: 'before' });
-        } else {
-          ok = upsertBadge(pop, HOVER_SLOT, badge);
-        }
-        if (!ok) delete pop.dataset.biliIpKey;
-      } else {
-        removeBadge(pop, HOVER_SLOT);
-      }
+      insertPopoverBadge(pop, buildCardBadge(res, 'popover-row'));
     }
 
     function scan() {
@@ -3298,8 +3466,66 @@
       }
     }
 
+    // Hover-intent prefetch (120ms dwell) warms cache before hover card mounts
+    if (typeof document !== 'undefined') {
+      let dwellTimer = null;
+      let dwellMid = '';
+      let dwellEl = null;
+      const cancelDwell = () => {
+        if (dwellTimer !== null) {
+          clearTimeout(dwellTimer);
+          dwellTimer = null;
+        }
+        dwellMid = '';
+        dwellEl = null;
+      };
+      document.addEventListener(
+        'pointerover',
+        (e) => {
+          const s = getSettings();
+          if (!s.enableHoverCard || !s.accessKey) return;
+          const found = extractHoverTargetFromComposedPath(e.composedPath ? e.composedPath() : [e.target]);
+          if (!found) return;
+          if (found.mid === dwellMid) return;
+          cancelDwell();
+          if (getCachedHomeIp(found.mid)) return;
+          dwellMid = found.mid;
+          dwellEl = found.el;
+          dwellTimer = setTimeout(() => {
+            dwellTimer = null;
+            const m = dwellMid;
+            dwellMid = '';
+            dwellEl = null;
+            if (m && !getCachedHomeIp(m)) {
+              fetchHomeIp(m).catch(() => {});
+            }
+          }, 120);
+        },
+        { passive: true, capture: true }
+      );
+      document.addEventListener(
+        'pointerout',
+        (e) => {
+          if (!dwellEl) return;
+          if (e.relatedTarget && typeof dwellEl.contains === 'function' && dwellEl.contains(e.relatedTarget)) {
+            return;
+          }
+          cancelDwell();
+        },
+        { passive: true, capture: true }
+      );
+    }
+
+    // Parallel prefetch immediately when /x/web-interface/card request starts
     passiveStore.onUpdate((kind) => {
-      if (kind === 'hover') scan();
+      if (kind === 'hover') {
+        const s = getSettings();
+        const mid = passiveStore.lastHoverCardMid;
+        if (s.enableHoverCard && s.accessKey && mid && !getCachedHomeIp(mid)) {
+          fetchHomeIp(mid).catch(() => {});
+        }
+        scan();
+      }
     });
 
     return { refresh: scan };
@@ -3787,8 +4013,36 @@
   const hydrationGate = createHydrationGate({ win: pageWindow, doc: docRef });
 
   let modules = [];
+  let hoverCardMod = null;
   let refreshScheduled = false;
   let domBootstrapped = false;
+
+  const HOVER_CARD_FAST_SELECTOR =
+    'bili-user-profile, .bili-user-profile, .user-card-m-exp, .user-card-m, .avatar-panel-popover';
+
+  function mutationsTouchHoverCard(records) {
+    if (!hoverCardMod || !Array.isArray(records)) return false;
+    for (const rec of records) {
+      try {
+        const target = rec.target;
+        if (target && target.nodeType === 1 && target.closest?.(HOVER_CARD_FAST_SELECTOR)) {
+          return true;
+        }
+        for (const node of rec.addedNodes || []) {
+          if (
+            node &&
+            node.nodeType === 1 &&
+            (node.matches?.(HOVER_CARD_FAST_SELECTOR) || node.querySelector?.(HOVER_CARD_FAST_SELECTOR))
+          ) {
+            return true;
+          }
+        }
+      } catch {
+        // ignore detached node selector errors
+      }
+    }
+    return false;
+  }
 
   function refreshAll() {
     if (!domBootstrapped || isDocumentHydrating(pageWindow, docRef)) return;
@@ -3860,9 +4114,10 @@
     injectGlobalStyle();
 
     const ctx = { openSettings };
+    hoverCardMod = initHoverCardModule(ctx);
     modules = [
       initSpaceModule(ctx),
-      initHoverCardModule(ctx),
+      hoverCardMod,
       initCommentsModule(ctx),
       initVideoModule(ctx),
       initDynamicModule(ctx),
@@ -3872,7 +4127,16 @@
 
     const rootTarget = document.body || document.documentElement;
     if (rootTarget) {
-      const mo = new MutationObserver(() => scheduleRefresh());
+      const mo = new MutationObserver((records) => {
+        if (mutationsTouchHoverCard(records) && !isDocumentHydrating(pageWindow, docRef)) {
+          try {
+            hoverCardMod.refresh();
+          } catch {
+            // keep observer resilient
+          }
+        }
+        scheduleRefresh();
+      });
       mo.observe(rootTarget, { childList: true, subtree: true });
     }
 

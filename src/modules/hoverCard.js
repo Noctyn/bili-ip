@@ -6,10 +6,10 @@
  * 3. `.user-card-m-exp` / `.user-card-m` (video page UP hover card)
  * 4. `.avatar-panel-popover` (top navbar self avatar hover card)
  *
- * Injects a dedicated metadata row (`surface: 'card-row'`) inside the card body
- * rather than crowding the username/VIP header line.
+ * Uses parallel prefetch, synchronous cache hits, and a fixed-height loading shimmer
+ * placeholder so hover cards never bounce or jump vertically.
  */
-import { fetchHomeIp } from '../core/api.js';
+import { fetchHomeIp, getCachedHomeIp } from '../core/api.js';
 import { getSettings } from '../core/gm.js';
 import { isHostHydrating } from '../core/hydration.js';
 import { passiveStore } from '../core/interceptor.js';
@@ -20,8 +20,34 @@ import { ensureShadowStyle } from '../ui/styles.js';
 const HOVER_SLOT = 'hover-home-ip';
 const observedShadows = new WeakSet();
 
+function extractHoverTargetFromComposedPath(path) {
+  for (const node of path || []) {
+    if (!node || node.nodeType !== 1) continue;
+    if (typeof node.getAttribute === 'function') {
+      const pid = node.getAttribute('data-user-profile-id');
+      if (pid && /^\d+$/.test(pid)) return { mid: pid, el: node };
+      const href = node.getAttribute('href');
+      if (href && href.includes('space.bilibili.com/')) {
+        const mid = extractMidFromUrl(href);
+        if (mid) return { mid, el: node };
+      }
+    }
+    if (node.classList?.contains('header-avatar-wrap')) {
+      const popLink = node.querySelector('.avatar-panel-popover a[href*="space.bilibili.com/"]');
+      const mid = extractMidFromUrl(popLink?.getAttribute('href') || '');
+      if (mid) return { mid, el: node };
+    }
+  }
+  return null;
+}
+
 export function initHoverCardModule({ openSettings }) {
+  const inFlightKeys = new WeakMap();
+
   function buildCardBadge(res, surface = 'card-row') {
+    if (res.status === 'loading') {
+      return createIpBadge({ kind: 'loading', surface });
+    }
     if (res.status === 'ok' && res.location) {
       return createIpBadge({
         kind: 'home',
@@ -38,7 +64,17 @@ export function initHoverCardModule({ openSettings }) {
         onClick: openSettings,
       });
     }
-    return null;
+    return createIpBadge({
+      kind: 'empty',
+      surface,
+      tooltip: 'IP属地：未知',
+    });
+  }
+
+  function isAlreadySettledOrActive(el, root, reqKey) {
+    const existing = root.querySelector(`[data-bili-ip-slot="${HOVER_SLOT}"]`);
+    if (el.dataset.biliIpKey !== reqKey || !existing) return false;
+    return existing.getAttribute('data-bili-ip-kind') !== 'loading' || inFlightKeys.get(el) === reqKey;
   }
 
   async function updateShadowProfileCard(el) {
@@ -66,12 +102,25 @@ export function initHoverCardModule({ openSettings }) {
     if (!mid) return;
 
     const reqKey = `${mid}|${settings.accessKey ? '1' : '0'}`;
-    if (el.dataset.biliIpKey === reqKey && sr.querySelector(`[data-bili-ip-slot="${HOVER_SLOT}"]`)) {
-      return;
-    }
+    if (isAlreadySettledOrActive(el, sr, reqKey)) return;
     el.dataset.biliIpKey = reqKey;
 
-    const res = await fetchHomeIp(mid);
+    const cached = getCachedHomeIp(mid);
+    if (cached) {
+      upsertBadge(contentEl, HOVER_SLOT, buildCardBadge(cached, 'card-row'));
+      return;
+    }
+
+    inFlightKeys.set(el, reqKey);
+    upsertBadge(contentEl, HOVER_SLOT, buildCardBadge({ status: 'loading' }, 'card-row'));
+
+    let res;
+    try {
+      res = await fetchHomeIp(mid);
+    } finally {
+      if (inFlightKeys.get(el) === reqKey) inFlightKeys.delete(el);
+    }
+
     if (!el.isConnected || isHostHydrating(el)) {
       delete el.dataset.biliIpKey;
       return;
@@ -82,13 +131,15 @@ export function initHoverCardModule({ openSettings }) {
 
     const curContent = sr.querySelector('#content');
     if (!curContent) return;
+    upsertBadge(curContent, HOVER_SLOT, buildCardBadge(res, 'card-row'));
+  }
 
-    const badge = buildCardBadge(res);
-    if (badge) {
-      upsertBadge(curContent, HOVER_SLOT, badge);
-    } else {
-      removeBadge(sr, HOVER_SLOT);
-    }
+  function insertLightBadge(cardEl, infoEl, footerSelector, badge) {
+    const footerEl = infoEl.querySelector(footerSelector);
+    const ok = footerEl
+      ? upsertBadge(footerEl, HOVER_SLOT, badge, { mode: 'before' })
+      : upsertBadge(infoEl, HOVER_SLOT, badge);
+    if (!ok) delete cardEl.dataset.biliIpKey;
   }
 
   async function updateLightDomProfileCard(cardEl, { infoSelector, linkSelector, footerSelector }) {
@@ -106,12 +157,25 @@ export function initHoverCardModule({ openSettings }) {
     if (!mid) return;
 
     const reqKey = `${mid}|${settings.accessKey ? '1' : '0'}`;
-    if (cardEl.dataset.biliIpKey === reqKey && cardEl.querySelector(`[data-bili-ip-slot="${HOVER_SLOT}"]`)) {
-      return;
-    }
+    if (isAlreadySettledOrActive(cardEl, cardEl, reqKey)) return;
     cardEl.dataset.biliIpKey = reqKey;
 
-    const res = await fetchHomeIp(mid);
+    const cached = getCachedHomeIp(mid);
+    if (cached) {
+      insertLightBadge(cardEl, infoEl, footerSelector, buildCardBadge(cached, 'card-row'));
+      return;
+    }
+
+    inFlightKeys.set(cardEl, reqKey);
+    insertLightBadge(cardEl, infoEl, footerSelector, buildCardBadge({ status: 'loading' }, 'card-row'));
+
+    let res;
+    try {
+      res = await fetchHomeIp(mid);
+    } finally {
+      if (inFlightKeys.get(cardEl) === reqKey) inFlightKeys.delete(cardEl);
+    }
+
     if (!cardEl.isConnected) {
       delete cardEl.dataset.biliIpKey;
       return;
@@ -125,17 +189,25 @@ export function initHoverCardModule({ openSettings }) {
       delete cardEl.dataset.biliIpKey;
       return;
     }
-    const footerEl = curInfo.querySelector(footerSelector);
+    insertLightBadge(cardEl, curInfo, footerSelector, buildCardBadge(res, 'card-row'));
+  }
 
-    const badge = buildCardBadge(res);
-    if (badge) {
-      const ok = footerEl
-        ? upsertBadge(footerEl, HOVER_SLOT, badge, { mode: 'before' })
-        : upsertBadge(curInfo, HOVER_SLOT, badge);
-      if (!ok) delete cardEl.dataset.biliIpKey;
+  function insertPopoverBadge(pop, badge) {
+    const coinsEl = pop.querySelector('.coins-item');
+    const countsEl = pop.querySelector('.counts-item');
+    let ok = false;
+    if (coinsEl) {
+      const links = coinsEl.querySelectorAll('a');
+      const lastLink = links.length ? links[links.length - 1] : null;
+      ok = lastLink
+        ? upsertBadge(lastLink, HOVER_SLOT, badge, { mode: 'after' })
+        : upsertBadge(coinsEl, HOVER_SLOT, badge);
+    } else if (countsEl) {
+      ok = upsertBadge(countsEl, HOVER_SLOT, badge, { mode: 'before' });
     } else {
-      removeBadge(cardEl, HOVER_SLOT);
+      ok = upsertBadge(pop, HOVER_SLOT, badge);
     }
+    if (!ok) delete pop.dataset.biliIpKey;
   }
 
   async function updateAvatarPanelPopover(pop) {
@@ -154,37 +226,30 @@ export function initHoverCardModule({ openSettings }) {
     if (!mid) return;
 
     const reqKey = `${mid}|${settings.accessKey ? '1' : '0'}`;
-    if (pop.dataset.biliIpKey === reqKey && pop.querySelector(`[data-bili-ip-slot="${HOVER_SLOT}"]`)) {
-      return;
-    }
+    if (isAlreadySettledOrActive(pop, pop, reqKey)) return;
     pop.dataset.biliIpKey = reqKey;
 
-    const res = await fetchHomeIp(mid);
+    const cached = getCachedHomeIp(mid);
+    if (cached) {
+      insertPopoverBadge(pop, buildCardBadge(cached, 'popover-row'));
+      return;
+    }
+
+    inFlightKeys.set(pop, reqKey);
+    insertPopoverBadge(pop, buildCardBadge({ status: 'loading' }, 'popover-row'));
+
+    let res;
+    try {
+      res = await fetchHomeIp(mid);
+    } finally {
+      if (inFlightKeys.get(pop) === reqKey) inFlightKeys.delete(pop);
+    }
+
     if (!pop.isConnected || isHostHydrating(pop)) {
       delete pop.dataset.biliIpKey;
       return;
     }
-
-    const badge = buildCardBadge(res, 'popover-row');
-    if (badge) {
-      const coinsEl = pop.querySelector('.coins-item');
-      const countsEl = pop.querySelector('.counts-item');
-      let ok = false;
-      if (coinsEl) {
-        const links = coinsEl.querySelectorAll('a');
-        const lastLink = links.length ? links[links.length - 1] : null;
-        ok = lastLink
-          ? upsertBadge(lastLink, HOVER_SLOT, badge, { mode: 'after' })
-          : upsertBadge(coinsEl, HOVER_SLOT, badge);
-      } else if (countsEl) {
-        ok = upsertBadge(countsEl, HOVER_SLOT, badge, { mode: 'before' });
-      } else {
-        ok = upsertBadge(pop, HOVER_SLOT, badge);
-      }
-      if (!ok) delete pop.dataset.biliIpKey;
-    } else {
-      removeBadge(pop, HOVER_SLOT);
-    }
+    insertPopoverBadge(pop, buildCardBadge(res, 'popover-row'));
   }
 
   function scan() {
@@ -221,8 +286,66 @@ export function initHoverCardModule({ openSettings }) {
     }
   }
 
+  // Hover-intent prefetch (120ms dwell) warms cache before hover card mounts
+  if (typeof document !== 'undefined') {
+    let dwellTimer = null;
+    let dwellMid = '';
+    let dwellEl = null;
+    const cancelDwell = () => {
+      if (dwellTimer !== null) {
+        clearTimeout(dwellTimer);
+        dwellTimer = null;
+      }
+      dwellMid = '';
+      dwellEl = null;
+    };
+    document.addEventListener(
+      'pointerover',
+      (e) => {
+        const s = getSettings();
+        if (!s.enableHoverCard || !s.accessKey) return;
+        const found = extractHoverTargetFromComposedPath(e.composedPath ? e.composedPath() : [e.target]);
+        if (!found) return;
+        if (found.mid === dwellMid) return;
+        cancelDwell();
+        if (getCachedHomeIp(found.mid)) return;
+        dwellMid = found.mid;
+        dwellEl = found.el;
+        dwellTimer = setTimeout(() => {
+          dwellTimer = null;
+          const m = dwellMid;
+          dwellMid = '';
+          dwellEl = null;
+          if (m && !getCachedHomeIp(m)) {
+            fetchHomeIp(m).catch(() => {});
+          }
+        }, 120);
+      },
+      { passive: true, capture: true }
+    );
+    document.addEventListener(
+      'pointerout',
+      (e) => {
+        if (!dwellEl) return;
+        if (e.relatedTarget && typeof dwellEl.contains === 'function' && dwellEl.contains(e.relatedTarget)) {
+          return;
+        }
+        cancelDwell();
+      },
+      { passive: true, capture: true }
+    );
+  }
+
+  // Parallel prefetch immediately when /x/web-interface/card request starts
   passiveStore.onUpdate((kind) => {
-    if (kind === 'hover') scan();
+    if (kind === 'hover') {
+      const s = getSettings();
+      const mid = passiveStore.lastHoverCardMid;
+      if (s.enableHoverCard && s.accessKey && mid && !getCachedHomeIp(mid)) {
+        fetchHomeIp(mid).catch(() => {});
+      }
+      scan();
+    }
   });
 
   return { refresh: scan };

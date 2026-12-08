@@ -68,6 +68,25 @@ export function parseSpaceTagLocation(data) {
 }
 
 /**
+ * Synchronously check whether Home IP is already resolved in cache or auth is absent.
+ * Returns `null` when an async `fetchHomeIp` call is needed.
+ * @param {string | number} mid
+ * @returns {{ status: string, location: string } | null}
+ */
+export function getCachedHomeIp(mid) {
+  const midStr = String(mid || '').trim();
+  if (!midStr || !/^\d+$/.test(midStr)) {
+    return null;
+  }
+  const accessKey = (getSettings().accessKey || '').trim();
+  if (!accessKey) {
+    return { status: 'no_auth', location: '' };
+  }
+  const cached = sharedCache.get(`home:${midStr}`);
+  return cached && typeof cached === 'object' ? cached : null;
+}
+
+/**
  * Fetch a user's Home IP (账号近期常用 IP 属地).
  * Returns `{ status: 'ok' | 'no_auth' | 'auth_invalid' | 'empty' | 'error', location: string, message?: string }`.
  * NEVER falls back to Publish IP so the two concepts are never conflated.

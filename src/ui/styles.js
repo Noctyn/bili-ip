@@ -69,18 +69,56 @@ export const BILI_IP_BADGE_CSS = `
   color: #ffffff;
 }
 
-/* Hover Card dedicated metadata row */
+/* Hover Card dedicated metadata row (fixed 18px height prevents layout bounce) */
 .bili-ip-badge--card-row {
   display: flex;
   align-items: center;
+  height: 18px;
+  line-height: 18px;
+  box-sizing: border-box;
   margin: 6px 0 2px 0;
   padding: 0;
   background: transparent;
   border: none;
   font-size: 12px;
-  line-height: 18px;
   font-weight: 400;
   color: var(--text3, #9499a0);
+}
+
+@keyframes bili-ip-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.bili-ip-loading-label {
+  color: var(--text3, #9499a0);
+}
+
+.bili-ip-skeleton {
+  display: inline-block;
+  width: 38px;
+  height: 11px;
+  border-radius: 3px;
+  vertical-align: middle;
+  background: linear-gradient(
+    90deg,
+    rgba(148, 153, 160, 0.16) 25%,
+    rgba(148, 153, 160, 0.32) 50%,
+    rgba(148, 153, 160, 0.16) 75%
+  );
+  background-size: 200% 100%;
+  animation: bili-ip-shimmer 1.2s ease-in-out infinite;
+}
+
+.bili-ip-skeleton--inline {
+  width: 28px;
+  height: 11px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bili-ip-skeleton {
+    animation: none;
+  }
 }
 
 .bili-ip-badge--card-row.bili-ip-badge--auth {
@@ -156,6 +194,19 @@ html.bili_dark .bili-ip-popover__val,
   color: var(--text1, #e7e9eb);
 }
 
+html.night-mode .bili-ip-skeleton,
+html[data-theme="dark"] .bili-ip-skeleton,
+html.bili_dark .bili-ip-skeleton,
+:host([dark]) .bili-ip-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.08) 25%,
+    rgba(255, 255, 255, 0.18) 50%,
+    rgba(255, 255, 255, 0.08) 75%
+  );
+  background-size: 200% 100%;
+}
+
 html.night-mode .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
 html[data-theme="dark"] .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
 html.bili_dark .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
@@ -172,6 +223,15 @@ html.bili_dark .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
   }
   .bili-ip-popover__val {
     color: var(--text1, #e7e9eb);
+  }
+  .bili-ip-skeleton {
+    background: linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.08) 25%,
+      rgba(255, 255, 255, 0.18) 50%,
+      rgba(255, 255, 255, 0.08) 75%
+    );
+    background-size: 200% 100%;
   }
   .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover {
     color: #36b9ec;
