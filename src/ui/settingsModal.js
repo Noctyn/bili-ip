@@ -349,7 +349,7 @@ export function openSettingsModal(opts = {}) {
   }
   const title = document.createElement('h3');
   title.className = 'title';
-  title.textContent = 'Bilibili IP 属地显示设置';
+  title.textContent = 'Bili IP 设置';
   titleWrap.append(brandIcon, title);
   const closeBtn = document.createElement('button');
   closeBtn.className = 'close-btn';
@@ -542,7 +542,7 @@ export function openSettingsModal(opts = {}) {
     if (opts.onChanged) opts.onChanged();
   });
   const ver = document.createElement('span');
-  ver.textContent = 'bili-ip v1.3.2';
+  ver.textContent = 'Bili IP v1.3.3';
   footer.append(cacheBtn, ver);
   panel.appendChild(footer);
 

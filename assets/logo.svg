@@ -16,7 +16,7 @@
     <circle cx="64" cy="72" r="2.6" fill="#FB7299" />
   </g>
   <text x="108" y="49" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="38" font-weight="800" letter-spacing="-0.5">
-    <tspan fill="#00AEEC">bili</tspan><tspan fill="#FB7299">-</tspan><tspan fill="#008AC5">ip</tspan>
+    <tspan fill="#00AEEC">Bili</tspan><tspan fill="#008AC5"> IP</tspan>
   </text>
-  <text x="109" y="74" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="500" fill="#757A81">Bilibili Web 原生 IP 属地显示</text>
+  <text x="109" y="74" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif" font-size="14" font-weight="500" fill="#757A81">哔哩哔哩网页版 IP 属地</text>
 </svg>

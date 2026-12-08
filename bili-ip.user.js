@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         Bilibili IP 属地显示
+// @name         哔哩哔哩网页版 IP 属地
 // @namespace    https://github.com/Noctyn/bili-ip
-// @version      1.3.2
-// @description  参照哔哩哔哩 App 展示方式，为网页版个人主页、用户名片、视频详情、评论区及动态/专栏显示原生风格 IP 属地
+// @version      1.3.3
+// @description  在 B 站网页版视频、评论、动态、个人主页及用户悬浮名片上显示 IP 属地
 // @author       Noctyn
 // @license      MIT
 // @icon         data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMjggMTI4IiB3aWR0aD0iMTI4IiBoZWlnaHQ9IjEyOCI+PGRlZnM+PGxpbmVhckdyYWRpZW50IGlkPSJiaWxpLWlwLWJnIiB4MT0iMCIgeTE9IjAiIHgyPSIxIiB5Mj0iMSI+PHN0b3Agb2Zmc2V0PSIwJSIgc3RvcC1jb2xvcj0iIzIzQkRGNSIgLz48c3RvcCBvZmZzZXQ9IjEwMCUiIHN0b3AtY29sb3I9IiMwMDhBQzUiIC8+PC9saW5lYXJHcmFkaWVudD48L2RlZnM+PHJlY3Qgd2lkdGg9IjEyOCIgaGVpZ2h0PSIxMjgiIHJ4PSIyOCIgZmlsbD0idXJsKCNiaWxpLWlwLWJnKSIgLz48cmVjdCB4PSIyIiB5PSIyIiB3aWR0aD0iMTI0IiBoZWlnaHQ9IjEyNCIgcng9IjI2IiBmaWxsPSJub25lIiBzdHJva2U9InJnYmEoMjU1LDI1NSwyNTUsMC4yMikiIHN0cm9rZS13aWR0aD0iMiIgLz48cGF0aCBkPSJNNDMgMjEgTDU1IDM0IE04NSAyMSBMNzMgMzQiIHN0cm9rZT0iI0ZGRkZGRiIgc3Ryb2tlLXdpZHRoPSI3IiBzdHJva2UtbGluZWNhcD0icm91bmQiIC8+PHBhdGggZD0iTTY0IDMxIEM0NC41IDMxIDI5IDQ2LjUgMjkgNjYgQzI5IDg4LjggNTUuNiAxMDYuOCA2MS41IDExMC40IEM2My4wIDExMS4zIDY1LjAgMTExLjMgNjYuNSAxMTAuNCBDNzIuNCAxMDYuOCA5OSA4OC44IDk5IDY2IEM5OSA0Ni41IDgzLjUgMzEgNjQgMzEgWiIgZmlsbD0iI0ZGRkZGRiIgLz48cmVjdCB4PSI0MiIgeT0iNDciIHdpZHRoPSI0NCIgaGVpZ2h0PSIzMSIgcng9IjgiIGZpbGw9IiMwMDk1RDkiIC8+PHJlY3QgeD0iNTEiIHk9IjU2IiB3aWR0aD0iNi41IiBoZWlnaHQ9IjEyIiByeD0iMy4yNSIgZmlsbD0iI0ZGRkZGRiIgLz48cmVjdCB4PSI3MC41IiB5PSI1NiIgd2lkdGg9IjYuNSIgaGVpZ2h0PSIxMiIgcng9IjMuMjUiIGZpbGw9IiNGRkZGRkYiIC8+PGNpcmNsZSBjeD0iNjQiIGN5PSI3MiIgcj0iMi42IiBmaWxsPSIjRkI3Mjk5IiAvPjwvc3ZnPg==
@@ -2720,7 +2720,7 @@
     }
     const title = document.createElement('h3');
     title.className = 'title';
-    title.textContent = 'Bilibili IP 属地显示设置';
+    title.textContent = 'Bili IP 设置';
     titleWrap.append(brandIcon, title);
     const closeBtn = document.createElement('button');
     closeBtn.className = 'close-btn';
@@ -2913,7 +2913,7 @@
       if (opts.onChanged) opts.onChanged();
     });
     const ver = document.createElement('span');
-    ver.textContent = 'bili-ip v1.3.2';
+    ver.textContent = 'Bili IP v1.3.3';
     footer.append(cacheBtn, ver);
     panel.appendChild(footer);
 

@@ -1,40 +1,53 @@
 <div align="center">
-  <img src="./assets/logo.svg" alt="bili-ip" width="340" />
-  <p>参照哔哩哔哩官方客户端展示方式，在 B 站网页版对应位置以原生风格显示 <code>IP属地：&lt;地区&gt;</code>。</p>
+  <img src="./assets/logo.svg" alt="Bili IP" width="320" />
+  <p>给 B 站网页版补上 IP 属地显示的油猴脚本。</p>
   <p>
-    <a href="https://raw.githubusercontent.com/Noctyn/bili-ip/main/bili-ip.user.js"><strong>一键安装 / 更新脚本 (bili-ip.user.js)</strong></a>
+    <a href="https://raw.githubusercontent.com/Noctyn/bili-ip/main/bili-ip.user.js"><strong>安装脚本 (bili-ip.user.js)</strong></a>
   </p>
 </div>
 
-## 展示位置与数据来源
+## 预览
 
-仅在与官方 App 对齐的位置展示 IP 属地（加上网页端特有的用户名片卡片），不向首页视频卡、推荐侧栏或作者用户名旁插入多余标签：
+| 视频页与 UP 主名片 | 评论区与楼中楼 |
+| :---: | :---: |
+| ![视频页与 UP 主名片](./docs/images/video-and-up-card.jpg) | ![评论区与楼中楼](./docs/images/comments.jpg) |
 
-| 页面 / 组件 | 展示位置 | 开发者口径（内部严格区分） | 数据来源 | 是否需要 `access_key` |
-| --- | --- | --- | --- | --- |
-| **个人主页** (`space.bilibili.com/<uid>`) | 主页头部状态栏 | 主页 IP | `app.bilibili.com/x/v2/space` (`space_tag` / `space_tag_bottom`) | **是** |
-| **用户名片悬浮卡** (`bili-user-profile` / `.user-card-m-exp`) | 名片卡信息行 | 主页 IP | `app.bilibili.com/x/v2/space` | **是** |
-| **顶栏个人头像卡片** (`.avatar-panel-popover`) | 硬币/B币信息行右侧 | 主页 IP | `app.bilibili.com/x/v2/space` | **是** |
-| **视频详情页** (`www.bilibili.com/video/*`) | 视频播放数/时间元数据栏 | 视频发布 IP | `view/detail`、`app.bilibili.com/x/v2/view` (`pub_location`) | **否** |
-| **评论区 & 楼中楼** | 评论时间后方 | 评论发布 IP | 拦截 `/x/v2/reply/*` (`reply_control.location`) | **否**（跟随网页登录态） |
-| **动态页 & 专栏** (`t.bilibili.com`、`*/dynamic`、`/opus/*`) | 发布时间后方 | 动态/图文发布 IP | 视频动态取 `pub_location`；图文取 `pub_location_text` / `dyn/space` / gRPC `DynDetail` | 视频动态**否**；纯图文需授权 |
+| 动态与悬浮名片 | 个人主页 |
+| :---: | :---: |
+| ![动态与悬浮名片](./docs/images/dynamic-and-hover.jpg) | ![个人主页](./docs/images/space-header.jpg) |
 
-> **开发约束**：程序内部严格区分「账号近期常用属地（主页 IP）」与「内容发布时的属地（发布 IP）」，未授权 `access_key` 时绝不用发布 IP 替代主页 IP，界面仅以原生 `IP属地：XX` 文本呈现。
+<details>
+<summary>设置与扫码弹窗截图</summary>
+
+![设置与扫码弹窗](./docs/images/settings-modal.jpg)
+
+</details>
+
+## 支持位置
+
+| 页面 | 显示位置 | 说明 |
+| --- | --- | --- |
+| 视频详情页 | 播放量与发布时间旁 | 免授权 |
+| 评论区及楼中楼 | 评论时间后方 | 需网页版已登录 |
+| 动态与专栏 | 发布时间后方 | 视频动态免授权；图文动态需扫码授权 |
+| 个人主页 | 主页头部 | 需扫码授权 |
+| 用户悬浮名片与顶栏头像卡片 | 名片信息行 / 硬币栏右侧 | 需扫码授权 |
 
 ## 安装与使用
 
-1. 安装浏览器扩展 **Tampermonkey**（Chrome/Edge 需在扩展详情中开启「允许运行用户脚本」）。
-2. 点击上方「一键安装」链接，或手动将 [bili-ip.user.js](https://raw.githubusercontent.com/Noctyn/bili-ip/main/bili-ip.user.js) 导入 Tampermonkey。
-3. 如需查看个人主页、名片卡及图文动态属地，点击页面上的 `IP属地 · 需授权` 提示或菜单「打开 Bilibili IP 设置 / 扫码授权」，使用哔哩哔哩手机客户端扫码即可自动保存本地 `access_key`。
+1. 安装浏览器扩展 **Tampermonkey**（Chrome / Edge 需在扩展详情中开启「允许运行用户脚本」）。
+2. 打开 [bili-ip.user.js](https://raw.githubusercontent.com/Noctyn/bili-ip/main/bili-ip.user.js) 安装脚本。
+3. 需要查看个人主页、用户悬浮名片或图文动态属地时，点击页面上的 `需授权` 提示，或从油猴菜单打开「打开 Bilibili IP 设置 / 扫码授权」，用哔哩哔哩手机客户端扫码获取 `access_key`。
 
-## 本地开发与测试
+`access_key` 只保存在本地油猴存储中，仅用于请求 B 站接口。
+
+## 本地构建
 
 ```bash
-npm run build      # 读取 assets/icon.svg 并打包 src/ 为 bili-ip.user.js
-npm test           # 运行 Node 单元测试
-npm run test:e2e   # 使用 Patchright + .env Cookie 运行全页面实测
+npm run build   # 打包 src/ 为 bili-ip.user.js
+npm test        # 运行单元测试
 ```
 
-## License
+## 开源协议
 
 [MIT](./LICENSE)

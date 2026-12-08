@@ -13,10 +13,10 @@ const iconSvgCompact = fs.readFileSync(iconFile, 'utf8').replace(/\s+/g, ' ').re
 const iconDataUri = `data:image/svg+xml;base64,${Buffer.from(iconSvgCompact, 'utf8').toString('base64')}`;
 
 const METADATA = `// ==UserScript==
-// @name         Bilibili IP 属地显示
+// @name         哔哩哔哩网页版 IP 属地
 // @namespace    https://github.com/Noctyn/bili-ip
-// @version      1.3.2
-// @description  参照哔哩哔哩 App 展示方式，为网页版个人主页、用户名片、视频详情、评论区及动态/专栏显示原生风格 IP 属地
+// @version      1.3.3
+// @description  在 B 站网页版视频、评论、动态、个人主页及用户悬浮名片上显示 IP 属地
 // @author       Noctyn
 // @license      MIT
 // @icon         ${iconDataUri}
