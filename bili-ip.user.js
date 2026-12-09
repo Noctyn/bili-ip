@@ -187,6 +187,7 @@
     enableVideoDetail: true,
     enableComments: true,
     enableDynamic: true,
+    showDynamicViews: true,
   };
 
   const SETTINGS_KEY = 'bili_ip_settings_v1';
@@ -466,6 +467,45 @@
       return '';
     }
     return s;
+  }
+
+  /**
+   * Extract view count text such as `"20浏览"` or `"1.2万浏览"` from Bilibili metadata strings.
+   * @param {unknown} raw
+   * @returns {string}
+   */
+  function extractViewText(raw) {
+    if (typeof raw !== 'string') return '';
+    const m = raw.match(/(\d+(?:\.\d+)?)\s*([万亿])?\s*(?:浏览|阅读)/);
+    if (!m) return '';
+    return `${m[1]}${m[2] || ''}浏览`;
+  }
+
+  /**
+   * Format numeric view count into compact Chinese display (`123浏览` / `1.2万浏览` / `1.5亿浏览`).
+   * @param {unknown} count
+   * @returns {string}
+   */
+  function formatViewCount(count) {
+    if (typeof count !== 'number' || !Number.isFinite(count) || count <= 0) return '';
+    if (count >= 100000000) {
+      return `${(count / 100000000).toFixed(1).replace(/\.0$/, '')}亿浏览`;
+    }
+    if (count >= 10000) {
+      return `${(count / 10000).toFixed(1).replace(/\.0$/, '')}万浏览`;
+    }
+    return `${Math.floor(count)}浏览`;
+  }
+
+  /**
+   * Extract classic article `cv` numeric ID from URL or text.
+   * @param {unknown} str
+   * @returns {string | null}
+   */
+  function extractCvId(str) {
+    if (typeof str !== 'string' || !str) return null;
+    const m = str.match(/(?:read\/cv|\/cv)(\d+)/i);
+    return m ? m[1] : null;
   }
 
   /**
@@ -798,6 +838,11 @@
           extractBvid(major?.opus?.jump_url) ||
           null;
         const pubLoc = normalizeLocation(auth?.pub_location_text);
+        const viewsText = extractViewText(auth?.views_text || auth?.pub_location_text);
+        const cvId =
+          (major?.article?.id ? String(major.article.id) : null) ||
+          extractCvId(major?.article?.jump_url || major?.opus?.jump_url || '') ||
+          (item?.basic?.rid_type === 12 && item?.basic?.rid_str ? String(item.basic.rid_str) : null);
 
         if (id) {
           this.dynamics.set(id, {
@@ -808,7 +853,9 @@
             pubTime: (auth?.pub_time || '').trim(),
             pubAction: (auth?.pub_action || '').trim(),
             pubLocationText: pubLoc,
+            viewsText,
             bvid,
+            cvId,
           });
           updated = true;
         }
@@ -2280,7 +2327,7 @@
   /**
    * Fetch Opus/Dynamic detail via web-dynamic API (used on SSR Opus pages where no XHR fires).
    * @param {string} opusId
-   * @returns {Promise<{ mid: string, pubLocationText: string, bvid: string | null } | null>}
+   * @returns {Promise<{ mid: string, pubLocationText: string, viewsText: string, bvid: string | null, cvId: string | null } | null>}
    */
   async function fetchOpusDetail(opusId) {
     const idStr = String(opusId || '').trim();
@@ -2288,13 +2335,23 @@
     const cacheKey = `opus:${idStr}`;
     const cached = sharedCache.get(cacheKey);
     if (cached && typeof cached === 'object') {
-      return { ...cached, pubLocationText: normalizeLocation(cached.pubLocationText) };
+      return {
+        ...cached,
+        pubLocationText: normalizeLocation(cached.pubLocationText),
+        viewsText: extractViewText(cached.viewsText),
+        cvId: cached.cvId || null,
+      };
     }
 
     return apiQueue.run(cacheKey, async () => {
       const again = sharedCache.get(cacheKey);
       if (again && typeof again === 'object') {
-        return { ...again, pubLocationText: normalizeLocation(again.pubLocationText) };
+        return {
+          ...again,
+          pubLocationText: normalizeLocation(again.pubLocationText),
+          viewsText: extractViewText(again.viewsText),
+          cvId: again.cvId || null,
+        };
       }
       try {
         const res = await gmRequest({
@@ -2314,7 +2371,12 @@
         const out = {
           mid: auth?.mid ? String(auth.mid) : '',
           pubLocationText: normalizeLocation(auth?.pub_location_text),
+          viewsText: extractViewText(auth?.views_text || auth?.pub_location_text),
           bvid: major?.archive?.bvid || null,
+          cvId:
+            (major?.article?.id ? String(major.article.id) : null) ||
+            extractCvId(major?.article?.jump_url || major?.opus?.jump_url || '') ||
+            (item?.basic?.rid_type === 12 && item?.basic?.rid_str ? String(item.basic.rid_str) : null),
         };
         sharedCache.set(cacheKey, out, TTL_HOME_IP);
         return out;
@@ -2325,34 +2387,65 @@
   }
 
   /**
-   * Fetch dynamic Publish IP via `api.bilibili.com/x/v2/dynamic/dyn/space` (requires access_key).
+   * Fetch exact view count for a classic `cv` article (works without `access_key`).
+   * @param {string | number} cvId
+   * @returns {Promise<{ view: number, viewsText: string } | null>}
+   */
+  async function fetchArticleViewCount(cvId) {
+    const idStr = String(cvId || '').trim();
+    if (!idStr || !/^\d+$/.test(idStr)) return null;
+    const cacheKey = `article:${idStr}`;
+    const cached = sharedCache.get(cacheKey);
+    if (cached && typeof cached === 'object') return cached;
+
+    return apiQueue.run(cacheKey, async () => {
+      const again = sharedCache.get(cacheKey);
+      if (again && typeof again === 'object') return again;
+      try {
+        const res = await gmRequest({
+          method: 'GET',
+          url: `https://api.bilibili.com/x/article/viewinfo?id=${encodeURIComponent(idStr)}`,
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            'Referer': `https://www.bilibili.com/read/cv${idStr}`,
+          },
+          anonymous: true,
+        });
+        const json = parseJsonSafe(res.responseText);
+        if (!json || json.code !== 0) return null;
+        const view = Number(json.data?.stats?.view);
+        const viewsText = formatViewCount(view);
+        if (!viewsText) return null;
+        const out = { view, viewsText };
+        sharedCache.set(cacheKey, out, 10 * 60 * 1000);
+        return out;
+      } catch {
+        return null;
+      }
+    });
+  }
+
+  /**
+   * Fetch dynamic Publish IP & view counts via `api.bilibili.com/x/v2/dynamic/dyn/space` (requires access_key).
    * Caches all returned dynamics for `hostMid` in one batch.
    * @param {string | number} hostMid
-   * @returns {Promise<Record<string, string>>} map of dynId -> normalized location
+   * @returns {Promise<Record<string, { location: string, viewsText: string }>>}
    */
-  function normalizeBatchMap(batch) {
-    const out = {};
-    for (const [k, v] of Object.entries(batch)) {
-      const clean = normalizeLocation(v);
-      if (clean) out[k] = clean;
-    }
-    return out;
-  }
-  async function fetchDynamicSpacePublishIps(hostMid) {
+  async function fetchDynamicSpaceMeta(hostMid) {
     const midStr = String(hostMid || '').trim();
     const accessKey = (getSettings().accessKey || '').trim();
     if (!midStr || !accessKey) return {};
 
-    const batchKey = `dynspace:${midStr}`;
+    const batchKey = `dynspacemeta:${midStr}`;
     const cachedBatch = sharedCache.get(batchKey);
     if (cachedBatch && typeof cachedBatch === 'object') {
-      return normalizeBatchMap(cachedBatch);
+      return cachedBatch;
     }
 
     return apiQueue.run(batchKey, async () => {
       const again = sharedCache.get(batchKey);
       if (again && typeof again === 'object') {
-        return normalizeBatchMap(again);
+        return again;
       }
 
       const qs = appSign(
@@ -2386,10 +2479,13 @@
             if (!dynId) continue;
             const mods = Array.isArray(item.modules) ? item.modules : [];
             for (const mod of mods) {
-              const loc = normalizeLocation(mod?.module_author?.ptime_location_text);
-              if (loc) {
-                out[dynId] = loc;
-                sharedCache.set(`dyn:${dynId}`, loc, TTL_DYN_IP);
+              const rawText = mod?.module_author?.ptime_location_text;
+              const loc = normalizeLocation(rawText);
+              const viewsText = extractViewText(rawText);
+              if (loc || viewsText) {
+                out[dynId] = { location: loc, viewsText };
+                sharedCache.set(`dynmeta:${dynId}`, { location: loc, viewsText }, TTL_DYN_IP);
+                if (loc) sharedCache.set(`dyn:${dynId}`, loc, TTL_DYN_IP);
               }
             }
           }
@@ -2403,23 +2499,47 @@
   }
 
   /**
-   * Fetch single dynamic/opus Publish IP via gRPC `Dynamic/DynDetail` (requires access_key).
-   * @param {string} dynId
-   * @returns {Promise<string>}
+   * Compatibility helper returning only dynId -> normalized IP location.
+   * @param {string | number} hostMid
+   * @returns {Promise<Record<string, string>>}
    */
-  async function fetchDynamicDetailGrpc(dynId) {
+  async function fetchDynamicSpacePublishIps(hostMid) {
+    const metaMap = await fetchDynamicSpaceMeta(hostMid);
+    const out = {};
+    for (const [k, entry] of Object.entries(metaMap)) {
+      if (entry?.location) out[k] = entry.location;
+    }
+    return out;
+  }
+
+  /**
+   * Fetch single dynamic/opus Publish IP & view count via gRPC `Dynamic/DynDetail` (requires access_key).
+   * @param {string} dynId
+   * @returns {Promise<{ location: string, viewsText: string }>}
+   */
+  async function fetchDynamicDetailMeta(dynId) {
     const idStr = String(dynId || '').trim();
-    if (!idStr) return '';
-    const cacheKey = `dyn:${idStr}`;
+    if (!idStr) return { location: '', viewsText: '' };
+    const cacheKey = `dynmeta:${idStr}`;
     const cached = sharedCache.get(cacheKey);
-    if (typeof cached === 'string') return normalizeLocation(cached);
+    if (cached && typeof cached === 'object') {
+      return {
+        location: normalizeLocation(cached.location),
+        viewsText: extractViewText(cached.viewsText),
+      };
+    }
 
     const accessKey = (getSettings().accessKey || '').trim();
-    if (!accessKey) return '';
+    if (!accessKey) return { location: '', viewsText: '' };
 
     return apiQueue.run(`grpc:${cacheKey}`, async () => {
       const again = sharedCache.get(cacheKey);
-      if (typeof again === 'string') return normalizeLocation(again);
+      if (again && typeof again === 'object') {
+        return {
+          location: normalizeLocation(again.location),
+          viewsText: extractViewText(again.viewsText),
+        };
+      }
 
       const buvid = getOrCreateBuvid();
       const metadataBin = new Uint8Array([
@@ -2480,15 +2600,28 @@
           anonymous: true,
         });
 
-        if (!res.response) return '';
+        if (!res.response) return { location: '', viewsText: '' };
         const rawLoc = extractDynDetailLocationFromGrpc(res.response);
-        const loc = normalizeLocation(rawLoc);
-        sharedCache.set(cacheKey, loc, loc ? TTL_DYN_IP : 5 * 60 * 1000);
-        return loc;
+        const location = normalizeLocation(rawLoc);
+        const viewsText = extractViewText(rawLoc);
+        const out = { location, viewsText };
+        sharedCache.set(cacheKey, out, location || viewsText ? TTL_DYN_IP : 5 * 60 * 1000);
+        if (location) sharedCache.set(`dyn:${idStr}`, location, TTL_DYN_IP);
+        return out;
       } catch {
-        return '';
+        return { location: '', viewsText: '' };
       }
     });
+  }
+
+  /**
+   * Compatibility helper returning only normalized IP location from gRPC `DynDetail`.
+   * @param {string} dynId
+   * @returns {Promise<string>}
+   */
+  async function fetchDynamicDetailGrpc(dynId) {
+    const res = await fetchDynamicDetailMeta(dynId);
+    return res.location;
   }
 
   /**
@@ -3181,6 +3314,7 @@
       ['enableVideoDetail', '视频详情页'],
       ['enableComments', '评论区'],
       ['enableDynamic', '动态与专栏'],
+      ['showDynamicViews', '动态/专栏浏览量'],
     ];
 
     for (const [key, labelText] of toggles) {
@@ -3484,6 +3618,27 @@
       });
     }
 
+    return el;
+  }
+
+  /**
+   * Create a lightweight inline badge for dynamic/opus view counts.
+   * @param {{ viewsText: string, exactCount?: number, surface?: string }} opts
+   * @returns {HTMLSpanElement}
+   */
+  function createViewsBadge({ viewsText, exactCount, surface = 'inline' }) {
+    const el = document.createElement('span');
+    const classes = ['bili-ip-badge', 'bili-ip-badge--views'];
+    if (surface && surface !== 'inline') {
+      classes.push(`bili-ip-badge--${surface}`);
+    }
+    el.className = classes.join(' ');
+    el.setAttribute('data-bili-ip-kind', 'views');
+    el.textContent = viewsText;
+    el.title =
+      typeof exactCount === 'number' && exactCount > 0
+        ? `浏览量：${exactCount.toLocaleString()}`
+        : `浏览量：${viewsText}`;
     return el;
   }
 
@@ -4291,7 +4446,21 @@
    */
 
   const DYN_PUB_SLOT = 'dyn-pub-ip';
+  const DYN_VIEWS_SLOT = 'dyn-views';
   const OPUS_PUB_SLOT = 'opus-pub-ip';
+  const OPUS_VIEWS_SLOT = 'opus-views';
+
+  function hasNativeViewText(anchorEl) {
+    const container = anchorEl?.parentElement;
+    if (!container) return false;
+    for (const child of container.children) {
+      if (child.hasAttribute('data-bili-ip-slot')) continue;
+      if (/\d+(?:\.\d+)?\s*[万亿]?\s*(?:浏览|阅读)/.test(child.textContent || '')) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   function extractPageDetailDynId() {
     if (location.hostname === 't.bilibili.com') {
@@ -4334,11 +4503,16 @@
       type: data.type || '',
       mid: auth?.mid ? String(auth.mid) : '',
       pubLocationText: normalizeLocation(auth?.pub_location_text),
+      viewsText: extractViewText(auth?.views_text || auth?.pub_location_text),
       bvid:
         major?.archive?.bvid ||
         extractBvid(major?.archive?.jump_url) ||
         extractBvid(major?.opus?.jump_url) ||
         null,
+      cvId:
+        (major?.article?.id ? String(major.article.id) : null) ||
+        extractCvId(major?.article?.jump_url || major?.opus?.jump_url || '') ||
+        (data?.basic?.rid_type === 12 && data?.basic?.rid_str ? String(data.basic.rid_str) : null),
     };
   }
   function initDynamicModule() {
@@ -4428,68 +4602,124 @@
         ? meta?.bvid || vueMeta?.bvid || null
         : meta?.bvid || vueMeta?.bvid || domBvid || null;
 
+      const ownArticleLink = [...itemEl.querySelectorAll('a[href*="/read/cv"]')].find(
+        (a) => !a.closest('.bili-dyn-card-orig')
+      );
+      const domCvId = extractCvId(ownArticleLink?.getAttribute('href') || '');
+
       return {
         dynId: meta?.id || dynId,
         mid,
         bvid,
+        cvId: meta?.cvId || vueMeta?.cvId || (isForward ? null : domCvId),
         pubLocationText: normalizeLocation(meta?.pubLocationText || vueMeta?.pubLocationText || ''),
+        viewsText: extractViewText(meta?.viewsText || vueMeta?.viewsText || ''),
       };
     }
 
     async function hydrateDynamicItem(itemEl) {
       const settings = getSettings();
-      if (!settings.enableDynamic) return;
+      const showIp = !!settings.enableDynamic;
+      const showViews = !!settings.showDynamicViews;
+      if (!showIp) removeBadge(itemEl, DYN_PUB_SLOT);
+      if (!showViews) removeBadge(itemEl, DYN_VIEWS_SLOT);
+      if (!showIp && !showViews) {
+        delete itemEl.dataset.biliIpSig;
+        return;
+      }
       if (!itemEl.isConnected || isHostHydrating(itemEl)) return;
-      const { dynId, mid, bvid, pubLocationText } = findDynMetadata(itemEl);
+      const { dynId, mid, bvid, cvId, pubLocationText, viewsText: initViews } = findDynMetadata(itemEl);
 
       const timeEl = itemEl.querySelector('.bili-dyn-time');
       if (!timeEl) {
         delete itemEl.dataset.biliIpSig;
         return;
       }
-      if (!dynId && !bvid && !pubLocationText) {
+      if (!dynId && !bvid && !cvId && !pubLocationText && !initViews) {
         delete itemEl.dataset.biliIpSig;
         return;
       }
 
       let pubLoc = normalizeLocation(pubLocationText);
+      let viewsText = extractViewText(initViews);
+      let exactCount;
       let resolvedMid = mid;
       let resolvedBvid = bvid;
+      let resolvedCvId = cvId;
 
-      if (!pubLoc && !resolvedBvid && dynId && !resolvedMid) {
+      if ((!pubLoc || (showViews && !viewsText && !resolvedCvId)) && !resolvedBvid && dynId && !resolvedMid) {
         const detail = await fetchOpusDetail(dynId);
         if (detail) {
-          pubLoc = normalizeLocation(detail.pubLocationText);
+          if (!pubLoc) pubLoc = normalizeLocation(detail.pubLocationText);
+          if (!viewsText) viewsText = extractViewText(detail.viewsText);
           resolvedMid = detail.mid || '';
           resolvedBvid = detail.bvid || null;
+          if (!resolvedCvId) resolvedCvId = detail.cvId || null;
         }
       }
 
-      if (!pubLoc && resolvedBvid) {
+      if (showIp && !pubLoc && resolvedBvid) {
         pubLoc = passiveStore.getVideoLocation(resolvedBvid) || (await fetchVideoPublishIp({ bvid: resolvedBvid }));
-      } else if (!pubLoc && settings.accessKey && dynId) {
-        if (resolvedMid) {
-          const map = await fetchDynamicSpacePublishIps(resolvedMid);
-          pubLoc = normalizeLocation(map[dynId] || '');
+      } else if ((showIp || showViews) && settings.accessKey && dynId && !resolvedBvid) {
+        if ((!pubLoc || (showViews && !viewsText)) && resolvedMid) {
+          const metaMap = await fetchDynamicSpaceMeta(resolvedMid);
+          const spaceMeta = metaMap[dynId];
+          if (spaceMeta) {
+            if (!pubLoc) pubLoc = normalizeLocation(spaceMeta.location);
+            if (!viewsText) viewsText = extractViewText(spaceMeta.viewsText);
+          }
         }
-        if (!pubLoc) {
-          pubLoc = normalizeLocation(await fetchDynamicDetailGrpc(dynId));
+        if (!pubLoc || (showViews && !viewsText)) {
+          const grpcMeta = await fetchDynamicDetailMeta(dynId);
+          if (!pubLoc) pubLoc = normalizeLocation(grpcMeta.location);
+          if (!viewsText) viewsText = extractViewText(grpcMeta.viewsText);
+        }
+      }
+
+      if (showViews && !viewsText && resolvedCvId) {
+        const articleMeta = await fetchArticleViewCount(resolvedCvId);
+        if (articleMeta) {
+          viewsText = articleMeta.viewsText;
+          exactCount = articleMeta.view;
         }
       }
 
       pubLoc = normalizeLocation(pubLoc);
-      if (!pubLoc || !timeEl.isConnected || isHostHydrating(timeEl)) return;
-      upsertBadge(
-        timeEl,
-        DYN_PUB_SLOT,
-        createIpBadge({
-          kind: 'publish',
-          location: pubLoc,
-          surface: 'inline',
-          tooltip: `IP属地：${pubLoc}`,
-        }),
-        { mode: 'after' }
-      );
+      viewsText = extractViewText(viewsText);
+      if (!itemEl.isConnected || !timeEl.isConnected || isHostHydrating(timeEl)) return;
+
+      const latest = getSettings();
+      if (latest.enableDynamic && pubLoc) {
+        const existingViews = timeEl.parentElement?.querySelector(`[data-bili-ip-slot="${DYN_VIEWS_SLOT}"]`);
+        upsertBadge(
+          timeEl,
+          DYN_PUB_SLOT,
+          createIpBadge({
+            kind: 'publish',
+            location: pubLoc,
+            surface: 'inline',
+            tooltip: `IP属地：${pubLoc}`,
+          }),
+          { mode: 'after', refEl: existingViews || timeEl }
+        );
+      } else if (!latest.enableDynamic) {
+        removeBadge(itemEl, DYN_PUB_SLOT);
+      }
+
+      if (latest.showDynamicViews && viewsText && !hasNativeViewText(timeEl)) {
+        upsertBadge(
+          timeEl,
+          DYN_VIEWS_SLOT,
+          createViewsBadge({
+            viewsText,
+            exactCount,
+            surface: 'inline',
+          }),
+          { mode: 'after' }
+        );
+      } else if (!latest.showDynamicViews) {
+        removeBadge(itemEl, DYN_VIEWS_SLOT);
+      }
     }
 
     async function hydrateOpusPage() {
@@ -4497,18 +4727,29 @@
       if (!m) return;
       const opusId = m[1];
       const settings = getSettings();
-      if (!settings.enableDynamic) return;
+      const showIp = !!settings.enableDynamic;
+      const showViews = !!settings.showDynamicViews;
 
       const authEl = document.querySelector('.opus-module-author');
       if (!authEl || isHostHydrating(authEl)) return;
 
+      if (!showIp) removeBadge(authEl, OPUS_PUB_SLOT);
+      if (!showViews) removeBadge(authEl, OPUS_VIEWS_SLOT);
+      if (!showIp && !showViews) {
+        delete authEl.dataset.biliIpPubKey;
+        return;
+      }
+
       const pubTextEl = authEl.querySelector('.opus-module-author__pub__text');
       if (!pubTextEl || isHostHydrating(pubTextEl)) return;
 
-      const reqKey = `${opusId}|${settings.accessKey ? 1 : 0}`;
+      const reqKey = `${opusId}|${settings.accessKey ? 1 : 0}|${showIp ? 1 : 0}|${showViews ? 1 : 0}`;
       if (
         authEl.dataset.biliIpPubKey === reqKey &&
-        authEl.querySelector(`[data-bili-ip-slot="${OPUS_PUB_SLOT}"]`)
+        (!showIp || authEl.querySelector(`[data-bili-ip-slot="${OPUS_PUB_SLOT}"]`)) &&
+        (!showViews ||
+          hasNativeViewText(pubTextEl) ||
+          authEl.querySelector(`[data-bili-ip-slot="${OPUS_VIEWS_SLOT}"]`))
       ) {
         return;
       }
@@ -4519,51 +4760,99 @@
         meta = await fetchOpusDetail(opusId);
       }
 
-      let pubLoc = meta?.pubLocationText || '';
-      if (!pubLoc && meta?.bvid) {
+      let pubLoc = normalizeLocation(meta?.pubLocationText);
+      let viewsText = extractViewText(meta?.viewsText);
+      let exactCount;
+      const cvId =
+        meta?.cvId ||
+        extractCvId(
+          document.querySelector('a[href*="/read/cv"]')?.getAttribute('href') || document.referrer || ''
+        );
+
+      if (showIp && !pubLoc && meta?.bvid) {
         pubLoc =
           passiveStore.getVideoLocation(meta.bvid) ||
           (await fetchVideoPublishIp({ bvid: meta.bvid }));
       }
-      if (!pubLoc && settings.accessKey) {
-        pubLoc = await fetchDynamicDetailGrpc(opusId);
+      if ((showIp || showViews) && settings.accessKey && (!pubLoc || (showViews && !viewsText && !meta?.bvid))) {
+        const grpcMeta = await fetchDynamicDetailMeta(opusId);
+        if (!pubLoc) pubLoc = normalizeLocation(grpcMeta.location);
+        if (!viewsText) viewsText = extractViewText(grpcMeta.viewsText);
       }
-      if (!pubLoc) return;
+      if (showViews && !viewsText && cvId) {
+        const articleMeta = await fetchArticleViewCount(cvId);
+        if (articleMeta) {
+          viewsText = articleMeta.viewsText;
+          exactCount = articleMeta.view;
+        }
+      }
+
+      pubLoc = normalizeLocation(pubLoc);
+      viewsText = extractViewText(viewsText);
+      if (!pubLoc && !viewsText) return;
 
       const curAuth = document.querySelector('.opus-module-author');
       const curPubText = curAuth?.querySelector('.opus-module-author__pub__text');
-      if (!curPubText || isHostHydrating(curPubText)) {
+      if (!curAuth || !curPubText || isHostHydrating(curPubText)) {
         delete authEl.dataset.biliIpPubKey;
         return;
       }
 
-      const ok = upsertBadge(
-        curPubText,
-        OPUS_PUB_SLOT,
-        createIpBadge({
-          kind: 'publish',
-          location: pubLoc,
-          surface: 'inline',
-          tooltip: `IP属地：${pubLoc}`,
-        }),
-        { mode: 'after' }
-      );
+      const latest = getSettings();
+      let ok = true;
+      if (latest.enableDynamic && pubLoc) {
+        const existingViews = curPubText.parentElement?.querySelector(
+          `[data-bili-ip-slot="${OPUS_VIEWS_SLOT}"]`
+        );
+        ok = upsertBadge(
+          curPubText,
+          OPUS_PUB_SLOT,
+          createIpBadge({
+            kind: 'publish',
+            location: pubLoc,
+            surface: 'inline',
+            tooltip: `IP属地：${pubLoc}`,
+          }),
+          { mode: 'after', refEl: existingViews || curPubText }
+        );
+      }
+      if (latest.showDynamicViews && viewsText && !hasNativeViewText(curPubText)) {
+        const viewsOk = upsertBadge(
+          curPubText,
+          OPUS_VIEWS_SLOT,
+          createViewsBadge({
+            viewsText,
+            exactCount,
+            surface: 'inline',
+          }),
+          { mode: 'after' }
+        );
+        ok = ok && viewsOk;
+      }
       if (!ok) {
         delete authEl.dataset.biliIpPubKey;
       }
     }
 
     function scanDynamicItems() {
-      if (!getSettings().enableDynamic) return;
+      const settings = getSettings();
+      const showIp = !!settings.enableDynamic;
+      const showViews = !!settings.showDynamicViews;
       const items = document.querySelectorAll('.bili-dyn-item');
       for (const item of items) {
         if (!item.isConnected || isHostHydrating(item)) continue;
+        if (!showIp) removeBadge(item, DYN_PUB_SLOT);
+        if (!showViews) removeBadge(item, DYN_VIEWS_SLOT);
+        if (!showIp && !showViews) {
+          delete item.dataset.biliIpSig;
+          continue;
+        }
         const meta = findDynMetadata(item);
-        const sig = `${meta.dynId || ''}|${meta.bvid || ''}|${
+        const sig = `${meta.dynId || ''}|${meta.bvid || ''}|${meta.cvId || ''}|${
           item.querySelector('.bili-dyn-title__text')?.textContent?.trim() || ''
         }|${item.querySelector('.bili-dyn-time')?.textContent?.trim() || ''}|${
-          getSettings().accessKey ? 1 : 0
-        }`;
+          settings.accessKey ? 1 : 0
+        }|${showIp ? 1 : 0}|${showViews ? 1 : 0}`;
         if (item.dataset.biliIpSig === sig) continue;
         item.dataset.biliIpSig = sig;
         if (itemObserver) itemObserver.observe(item);
@@ -4579,7 +4868,6 @@
     });
 
     function refresh() {
-      if (!getSettings().enableDynamic) return;
       scanDynamicItems();
       hydrateOpusPage();
     }

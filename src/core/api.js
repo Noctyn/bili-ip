@@ -7,7 +7,7 @@
  */
 import { appSign, md5 } from './md5.js';
 import { getSettings, gmGet, gmRequest, gmSet, saveSettings } from './gm.js';
-import { normalizeLocation } from './location.js';
+import { extractCvId, extractViewText, formatViewCount, normalizeLocation } from './location.js';
 import {
   apiQueue,
   sharedCache,
@@ -299,7 +299,7 @@ export async function fetchVideoPublishIp(idObj) {
 /**
  * Fetch Opus/Dynamic detail via web-dynamic API (used on SSR Opus pages where no XHR fires).
  * @param {string} opusId
- * @returns {Promise<{ mid: string, pubLocationText: string, bvid: string | null } | null>}
+ * @returns {Promise<{ mid: string, pubLocationText: string, viewsText: string, bvid: string | null, cvId: string | null } | null>}
  */
 export async function fetchOpusDetail(opusId) {
   const idStr = String(opusId || '').trim();
@@ -307,13 +307,23 @@ export async function fetchOpusDetail(opusId) {
   const cacheKey = `opus:${idStr}`;
   const cached = sharedCache.get(cacheKey);
   if (cached && typeof cached === 'object') {
-    return { ...cached, pubLocationText: normalizeLocation(cached.pubLocationText) };
+    return {
+      ...cached,
+      pubLocationText: normalizeLocation(cached.pubLocationText),
+      viewsText: extractViewText(cached.viewsText),
+      cvId: cached.cvId || null,
+    };
   }
 
   return apiQueue.run(cacheKey, async () => {
     const again = sharedCache.get(cacheKey);
     if (again && typeof again === 'object') {
-      return { ...again, pubLocationText: normalizeLocation(again.pubLocationText) };
+      return {
+        ...again,
+        pubLocationText: normalizeLocation(again.pubLocationText),
+        viewsText: extractViewText(again.viewsText),
+        cvId: again.cvId || null,
+      };
     }
     try {
       const res = await gmRequest({
@@ -333,7 +343,12 @@ export async function fetchOpusDetail(opusId) {
       const out = {
         mid: auth?.mid ? String(auth.mid) : '',
         pubLocationText: normalizeLocation(auth?.pub_location_text),
+        viewsText: extractViewText(auth?.views_text || auth?.pub_location_text),
         bvid: major?.archive?.bvid || null,
+        cvId:
+          (major?.article?.id ? String(major.article.id) : null) ||
+          extractCvId(major?.article?.jump_url || major?.opus?.jump_url || '') ||
+          (item?.basic?.rid_type === 12 && item?.basic?.rid_str ? String(item.basic.rid_str) : null),
       };
       sharedCache.set(cacheKey, out, TTL_HOME_IP);
       return out;
@@ -344,35 +359,65 @@ export async function fetchOpusDetail(opusId) {
 }
 
 /**
- * Fetch dynamic Publish IP via `api.bilibili.com/x/v2/dynamic/dyn/space` (requires access_key).
- * Caches all returned dynamics for `hostMid` in one batch.
- * @param {string | number} hostMid
- * @returns {Promise<Record<string, string>>} map of dynId -> normalized location
+ * Fetch exact view count for a classic `cv` article (works without `access_key`).
+ * @param {string | number} cvId
+ * @returns {Promise<{ view: number, viewsText: string } | null>}
  */
-function normalizeBatchMap(batch) {
-  const out = {};
-  for (const [k, v] of Object.entries(batch)) {
-    const clean = normalizeLocation(v);
-    if (clean) out[k] = clean;
-  }
-  return out;
+export async function fetchArticleViewCount(cvId) {
+  const idStr = String(cvId || '').trim();
+  if (!idStr || !/^\d+$/.test(idStr)) return null;
+  const cacheKey = `article:${idStr}`;
+  const cached = sharedCache.get(cacheKey);
+  if (cached && typeof cached === 'object') return cached;
+
+  return apiQueue.run(cacheKey, async () => {
+    const again = sharedCache.get(cacheKey);
+    if (again && typeof again === 'object') return again;
+    try {
+      const res = await gmRequest({
+        method: 'GET',
+        url: `https://api.bilibili.com/x/article/viewinfo?id=${encodeURIComponent(idStr)}`,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          'Referer': `https://www.bilibili.com/read/cv${idStr}`,
+        },
+        anonymous: true,
+      });
+      const json = parseJsonSafe(res.responseText);
+      if (!json || json.code !== 0) return null;
+      const view = Number(json.data?.stats?.view);
+      const viewsText = formatViewCount(view);
+      if (!viewsText) return null;
+      const out = { view, viewsText };
+      sharedCache.set(cacheKey, out, 10 * 60 * 1000);
+      return out;
+    } catch {
+      return null;
+    }
+  });
 }
 
-export async function fetchDynamicSpacePublishIps(hostMid) {
+/**
+ * Fetch dynamic Publish IP & view counts via `api.bilibili.com/x/v2/dynamic/dyn/space` (requires access_key).
+ * Caches all returned dynamics for `hostMid` in one batch.
+ * @param {string | number} hostMid
+ * @returns {Promise<Record<string, { location: string, viewsText: string }>>}
+ */
+export async function fetchDynamicSpaceMeta(hostMid) {
   const midStr = String(hostMid || '').trim();
   const accessKey = (getSettings().accessKey || '').trim();
   if (!midStr || !accessKey) return {};
 
-  const batchKey = `dynspace:${midStr}`;
+  const batchKey = `dynspacemeta:${midStr}`;
   const cachedBatch = sharedCache.get(batchKey);
   if (cachedBatch && typeof cachedBatch === 'object') {
-    return normalizeBatchMap(cachedBatch);
+    return cachedBatch;
   }
 
   return apiQueue.run(batchKey, async () => {
     const again = sharedCache.get(batchKey);
     if (again && typeof again === 'object') {
-      return normalizeBatchMap(again);
+      return again;
     }
 
     const qs = appSign(
@@ -406,10 +451,13 @@ export async function fetchDynamicSpacePublishIps(hostMid) {
           if (!dynId) continue;
           const mods = Array.isArray(item.modules) ? item.modules : [];
           for (const mod of mods) {
-            const loc = normalizeLocation(mod?.module_author?.ptime_location_text);
-            if (loc) {
-              out[dynId] = loc;
-              sharedCache.set(`dyn:${dynId}`, loc, TTL_DYN_IP);
+            const rawText = mod?.module_author?.ptime_location_text;
+            const loc = normalizeLocation(rawText);
+            const viewsText = extractViewText(rawText);
+            if (loc || viewsText) {
+              out[dynId] = { location: loc, viewsText };
+              sharedCache.set(`dynmeta:${dynId}`, { location: loc, viewsText }, TTL_DYN_IP);
+              if (loc) sharedCache.set(`dyn:${dynId}`, loc, TTL_DYN_IP);
             }
           }
         }
@@ -423,23 +471,47 @@ export async function fetchDynamicSpacePublishIps(hostMid) {
 }
 
 /**
- * Fetch single dynamic/opus Publish IP via gRPC `Dynamic/DynDetail` (requires access_key).
- * @param {string} dynId
- * @returns {Promise<string>}
+ * Compatibility helper returning only dynId -> normalized IP location.
+ * @param {string | number} hostMid
+ * @returns {Promise<Record<string, string>>}
  */
-export async function fetchDynamicDetailGrpc(dynId) {
+export async function fetchDynamicSpacePublishIps(hostMid) {
+  const metaMap = await fetchDynamicSpaceMeta(hostMid);
+  const out = {};
+  for (const [k, entry] of Object.entries(metaMap)) {
+    if (entry?.location) out[k] = entry.location;
+  }
+  return out;
+}
+
+/**
+ * Fetch single dynamic/opus Publish IP & view count via gRPC `Dynamic/DynDetail` (requires access_key).
+ * @param {string} dynId
+ * @returns {Promise<{ location: string, viewsText: string }>}
+ */
+export async function fetchDynamicDetailMeta(dynId) {
   const idStr = String(dynId || '').trim();
-  if (!idStr) return '';
-  const cacheKey = `dyn:${idStr}`;
+  if (!idStr) return { location: '', viewsText: '' };
+  const cacheKey = `dynmeta:${idStr}`;
   const cached = sharedCache.get(cacheKey);
-  if (typeof cached === 'string') return normalizeLocation(cached);
+  if (cached && typeof cached === 'object') {
+    return {
+      location: normalizeLocation(cached.location),
+      viewsText: extractViewText(cached.viewsText),
+    };
+  }
 
   const accessKey = (getSettings().accessKey || '').trim();
-  if (!accessKey) return '';
+  if (!accessKey) return { location: '', viewsText: '' };
 
   return apiQueue.run(`grpc:${cacheKey}`, async () => {
     const again = sharedCache.get(cacheKey);
-    if (typeof again === 'string') return normalizeLocation(again);
+    if (again && typeof again === 'object') {
+      return {
+        location: normalizeLocation(again.location),
+        viewsText: extractViewText(again.viewsText),
+      };
+    }
 
     const buvid = getOrCreateBuvid();
     const metadataBin = new Uint8Array([
@@ -500,15 +572,28 @@ export async function fetchDynamicDetailGrpc(dynId) {
         anonymous: true,
       });
 
-      if (!res.response) return '';
+      if (!res.response) return { location: '', viewsText: '' };
       const rawLoc = extractDynDetailLocationFromGrpc(res.response);
-      const loc = normalizeLocation(rawLoc);
-      sharedCache.set(cacheKey, loc, loc ? TTL_DYN_IP : 5 * 60 * 1000);
-      return loc;
+      const location = normalizeLocation(rawLoc);
+      const viewsText = extractViewText(rawLoc);
+      const out = { location, viewsText };
+      sharedCache.set(cacheKey, out, location || viewsText ? TTL_DYN_IP : 5 * 60 * 1000);
+      if (location) sharedCache.set(`dyn:${idStr}`, location, TTL_DYN_IP);
+      return out;
     } catch {
-      return '';
+      return { location: '', viewsText: '' };
     }
   });
+}
+
+/**
+ * Compatibility helper returning only normalized IP location from gRPC `DynDetail`.
+ * @param {string} dynId
+ * @returns {Promise<string>}
+ */
+export async function fetchDynamicDetailGrpc(dynId) {
+  const res = await fetchDynamicDetailMeta(dynId);
+  return res.location;
 }
 
 /**

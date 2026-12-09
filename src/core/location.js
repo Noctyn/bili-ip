@@ -42,6 +42,45 @@ export function normalizeLocation(raw) {
 }
 
 /**
+ * Extract view count text such as `"20浏览"` or `"1.2万浏览"` from Bilibili metadata strings.
+ * @param {unknown} raw
+ * @returns {string}
+ */
+export function extractViewText(raw) {
+  if (typeof raw !== 'string') return '';
+  const m = raw.match(/(\d+(?:\.\d+)?)\s*([万亿])?\s*(?:浏览|阅读)/);
+  if (!m) return '';
+  return `${m[1]}${m[2] || ''}浏览`;
+}
+
+/**
+ * Format numeric view count into compact Chinese display (`123浏览` / `1.2万浏览` / `1.5亿浏览`).
+ * @param {unknown} count
+ * @returns {string}
+ */
+export function formatViewCount(count) {
+  if (typeof count !== 'number' || !Number.isFinite(count) || count <= 0) return '';
+  if (count >= 100000000) {
+    return `${(count / 100000000).toFixed(1).replace(/\.0$/, '')}亿浏览`;
+  }
+  if (count >= 10000) {
+    return `${(count / 10000).toFixed(1).replace(/\.0$/, '')}万浏览`;
+  }
+  return `${Math.floor(count)}浏览`;
+}
+
+/**
+ * Extract classic article `cv` numeric ID from URL or text.
+ * @param {unknown} str
+ * @returns {string | null}
+ */
+export function extractCvId(str) {
+  if (typeof str !== 'string' || !str) return null;
+  const m = str.match(/(?:read\/cv|\/cv)(\d+)/i);
+  return m ? m[1] : null;
+}
+
+/**
  * Extract BV ID from a URL or text string.
  * @param {unknown} str
  * @returns {string | null}

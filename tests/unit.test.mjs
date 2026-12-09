@@ -2,7 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import { md5, appSign } from '../src/core/md5.js';
-import { normalizeLocation, extractBvid, extractMidFromUrl } from '../src/core/location.js';
+import {
+  normalizeLocation,
+  extractBvid,
+  extractMidFromUrl,
+  extractViewText,
+  formatViewCount,
+  extractCvId,
+} from '../src/core/location.js';
 import { encodeQrMatrix } from '../src/core/qr.js';
 import {
   pbStr,
@@ -406,4 +413,26 @@ test('generateBuvid, getOrCreateBuvid, and generateBiliTraceId match official fo
   assert.match(t1, /^[0-9a-f]{32}:[0-9a-f]{16}:0:0$/);
   assert.match(t2, /^[0-9a-f]{32}:[0-9a-f]{16}:0:0$/);
   assert.notEqual(t1, t2);
+  assert.equal(generateBuvid().length, 37);
+});
+
+test('extractViewText, formatViewCount, and extractCvId split views cleanly', () => {
+  assert.equal(extractViewText('20浏览 IP属地：广东'), '20浏览');
+  assert.equal(extractViewText('1.2万浏览 · IP属地：中国香港'), '1.2万浏览');
+  assert.equal(extractViewText('IP属地：广东'), '');
+  assert.equal(formatViewCount(20), '20浏览');
+  assert.equal(formatViewCount(12500), '1.3万浏览');
+  assert.equal(formatViewCount(10000), '1万浏览');
+  assert.equal(formatViewCount(150000000), '1.5亿浏览');
+  assert.equal(formatViewCount(0), '');
+  assert.equal(extractCvId('https://www.bilibili.com/read/cv123456/?spm=1'), '123456');
+  assert.equal(extractCvId('https://t.bilibili.com/1279892914161319954'), null);
+
+  const viewAuthorMsg = pbConcat(pbStr(2, 'UP主'), pbStr(14, '20浏览 IP属地：广东'));
+  const viewModMsg = pbConcat(pbInt(1, 1), pbBytes(2, viewAuthorMsg));
+  const viewItemMsg = pbConcat(pbInt(1, 1), pbBytes(3, viewModMsg));
+  const framed = grpcFrame(pbBytes(1, viewItemMsg));
+  const rawLoc = extractDynDetailLocationFromGrpc(framed);
+  assert.equal(normalizeLocation(rawLoc), '广东');
+  assert.equal(extractViewText(rawLoc), '20浏览');
 });
