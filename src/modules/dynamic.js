@@ -12,11 +12,60 @@ import {
 import { getSettings } from '../core/gm.js';
 import { isHostHydrating } from '../core/hydration.js';
 import { passiveStore } from '../core/interceptor.js';
-import { extractBvid, extractMidFromUrl } from '../core/location.js';
+import { extractBvid, extractMidFromUrl, normalizeLocation } from '../core/location.js';
 import { createIpBadge, upsertBadge } from '../ui/badge.js';
 
 const DYN_PUB_SLOT = 'dyn-pub-ip';
 const OPUS_PUB_SLOT = 'opus-pub-ip';
+
+function extractPageDetailDynId() {
+  if (location.hostname === 't.bilibili.com') {
+    const m = location.pathname.match(/^\/(\d+)/);
+    return m ? m[1] : '';
+  }
+  const opusMatch = location.pathname.match(/^\/opus\/(\d+)/);
+  return opusMatch ? opusMatch[1] : '';
+}
+
+function readVueDataCandidate(el) {
+  try {
+    const nodes = [el, el?.wrappedJSObject];
+    for (const node of nodes) {
+      if (!node || typeof node !== 'object') continue;
+      const v = node.__vue__;
+      if (v) {
+        const data = v.data || v.item || v.$props?.data || v.$props?.item;
+        if (data && typeof data === 'object') return data;
+      }
+      const pc = node.__vueParentComponent;
+      if (pc) {
+        const data = pc.props?.data || pc.props?.item || pc.ctx?.data;
+        if (data && typeof data === 'object') return data;
+      }
+    }
+  } catch {
+    // ignore cross-realm Vue access failures
+  }
+  return null;
+}
+
+function extractVueDynMeta(itemEl) {
+  const data = readVueDataCandidate(itemEl);
+  if (!data) return null;
+  const auth = data.modules?.module_author;
+  const major = data.modules?.module_dynamic?.major;
+  return {
+    id: data.id_str ? String(data.id_str) : data.id ? String(data.id) : '',
+    type: data.type || '',
+    mid: auth?.mid ? String(auth.mid) : '',
+    pubLocationText: normalizeLocation(auth?.pub_location_text),
+    bvid:
+      major?.archive?.bvid ||
+      extractBvid(major?.archive?.jump_url) ||
+      extractBvid(major?.opus?.jump_url) ||
+      null,
+  };
+}
 
 export function initDynamicModule() {
   const itemObserver =
@@ -41,7 +90,7 @@ export function initDynamicModule() {
     );
     const domBvid = extractBvid(ownVideoLink?.getAttribute('href') || '');
 
-    // 2. Check opus / dynamic link or data attributes (outside .bili-dyn-card-orig)
+    // 2. Check opus / dynamic link, data attributes, Vue component state, or page URL
     const dynIdAttr = itemEl.getAttribute('dyn-id') || itemEl.getAttribute('data-id') || '';
     const opusLink = [...itemEl.querySelectorAll('a[href*="/opus/"], a[href*="t.bilibili.com/"]')].find(
       (a) => !a.closest('.bili-dyn-card-orig')
@@ -51,6 +100,18 @@ export function initDynamicModule() {
       const m = (opusLink.getAttribute('href') || '').match(/(?:opus|t\.bilibili\.com)\/(\d+)/);
       if (m) dynId = m[1];
     }
+    const vueMeta = extractVueDynMeta(itemEl);
+    if (!dynId && vueMeta?.id) {
+      dynId = vueMeta.id;
+    }
+    if (!dynId && !itemEl.closest('.bili-dyn-card-orig')) {
+      const isDetailContext =
+        location.hostname === 't.bilibili.com' ||
+        document.querySelectorAll('.bili-dyn-item').length === 1;
+      if (isDetailContext) {
+        dynId = extractPageDetailDynId();
+      }
+    }
 
     // 3. Match against passiveStore.dynamics by dynId or (name + pubTime)
     let meta = dynId ? passiveStore.dynamics.get(dynId) : null;
@@ -59,7 +120,12 @@ export function initDynamicModule() {
       const timeText = itemEl.querySelector('.bili-dyn-time')?.textContent?.trim() || '';
       for (const candidate of passiveStore.dynamics.values()) {
         if (candidate.name && candidate.name === nameText) {
-          if (!timeText || (candidate.pubTime && timeText.includes(candidate.pubTime))) {
+          if (
+            !timeText ||
+            !candidate.pubTime ||
+            timeText.includes(candidate.pubTime) ||
+            candidate.pubTime.includes(timeText)
+          ) {
             meta = candidate;
             break;
           }
@@ -74,17 +140,25 @@ export function initDynamicModule() {
     const spacePathMid = location.hostname.startsWith('space.bilibili.com')
       ? (location.pathname.match(/^\/(\d+)/) || [])[1] || ''
       : '';
-    const mid = meta?.mid || extractMidFromUrl(avatarLink?.getAttribute('href') || '') || spacePathMid;
+    const mid =
+      meta?.mid ||
+      vueMeta?.mid ||
+      extractMidFromUrl(avatarLink?.getAttribute('href') || '') ||
+      spacePathMid;
 
     // For forwarded dynamics, never borrow the inner forwarded video's bvid as outer Publish IP
-    const isForward = meta?.type === 'DYNAMIC_TYPE_FORWARD' || !!itemEl.querySelector('.bili-dyn-card-orig');
-    const bvid = isForward ? (meta?.bvid || null) : (meta?.bvid || domBvid || null);
+    const isForward =
+      (meta?.type || vueMeta?.type) === 'DYNAMIC_TYPE_FORWARD' ||
+      !!itemEl.querySelector('.bili-dyn-card-orig');
+    const bvid = isForward
+      ? meta?.bvid || vueMeta?.bvid || null
+      : meta?.bvid || vueMeta?.bvid || domBvid || null;
 
     return {
       dynId: meta?.id || dynId,
       mid,
       bvid,
-      pubLocationText: meta?.pubLocationText || '',
+      pubLocationText: normalizeLocation(meta?.pubLocationText || vueMeta?.pubLocationText || ''),
     };
   }
 
@@ -95,21 +169,41 @@ export function initDynamicModule() {
     const { dynId, mid, bvid, pubLocationText } = findDynMetadata(itemEl);
 
     const timeEl = itemEl.querySelector('.bili-dyn-time');
-    if (!timeEl) return;
+    if (!timeEl) {
+      delete itemEl.dataset.biliIpSig;
+      return;
+    }
+    if (!dynId && !bvid && !pubLocationText) {
+      delete itemEl.dataset.biliIpSig;
+      return;
+    }
 
-    let pubLoc = pubLocationText;
-    if (bvid) {
-      pubLoc = passiveStore.getVideoLocation(bvid) || (await fetchVideoPublishIp({ bvid }));
-    } else if (!pubLoc && settings.accessKey && dynId) {
-      if (mid) {
-        const map = await fetchDynamicSpacePublishIps(mid);
-        pubLoc = map[dynId] || '';
-      }
-      if (!pubLoc) {
-        pubLoc = await fetchDynamicDetailGrpc(dynId);
+    let pubLoc = normalizeLocation(pubLocationText);
+    let resolvedMid = mid;
+    let resolvedBvid = bvid;
+
+    if (!pubLoc && !resolvedBvid && dynId && !resolvedMid) {
+      const detail = await fetchOpusDetail(dynId);
+      if (detail) {
+        pubLoc = normalizeLocation(detail.pubLocationText);
+        resolvedMid = detail.mid || '';
+        resolvedBvid = detail.bvid || null;
       }
     }
 
+    if (!pubLoc && resolvedBvid) {
+      pubLoc = passiveStore.getVideoLocation(resolvedBvid) || (await fetchVideoPublishIp({ bvid: resolvedBvid }));
+    } else if (!pubLoc && settings.accessKey && dynId) {
+      if (resolvedMid) {
+        const map = await fetchDynamicSpacePublishIps(resolvedMid);
+        pubLoc = normalizeLocation(map[dynId] || '');
+      }
+      if (!pubLoc) {
+        pubLoc = normalizeLocation(await fetchDynamicDetailGrpc(dynId));
+      }
+    }
+
+    pubLoc = normalizeLocation(pubLoc);
     if (!pubLoc || !timeEl.isConnected || isHostHydrating(timeEl)) return;
     upsertBadge(
       timeEl,
@@ -190,9 +284,12 @@ export function initDynamicModule() {
     const items = document.querySelectorAll('.bili-dyn-item');
     for (const item of items) {
       if (!item.isConnected || isHostHydrating(item)) continue;
-      const sig = `${item.querySelector('.bili-dyn-title__text')?.textContent?.trim() || ''}|${
-        item.querySelector('.bili-dyn-time')?.textContent?.trim() || ''
-      }|${getSettings().accessKey ? 1 : 0}`;
+      const meta = findDynMetadata(item);
+      const sig = `${meta.dynId || ''}|${meta.bvid || ''}|${
+        item.querySelector('.bili-dyn-title__text')?.textContent?.trim() || ''
+      }|${item.querySelector('.bili-dyn-time')?.textContent?.trim() || ''}|${
+        getSettings().accessKey ? 1 : 0
+      }`;
       if (item.dataset.biliIpSig === sig) continue;
       item.dataset.biliIpSig = sig;
       if (itemObserver) itemObserver.observe(item);

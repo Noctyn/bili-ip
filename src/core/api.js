@@ -306,11 +306,15 @@ export async function fetchOpusDetail(opusId) {
   if (!idStr) return null;
   const cacheKey = `opus:${idStr}`;
   const cached = sharedCache.get(cacheKey);
-  if (cached && typeof cached === 'object') return cached;
+  if (cached && typeof cached === 'object') {
+    return { ...cached, pubLocationText: normalizeLocation(cached.pubLocationText) };
+  }
 
   return apiQueue.run(cacheKey, async () => {
     const again = sharedCache.get(cacheKey);
-    if (again && typeof again === 'object') return again;
+    if (again && typeof again === 'object') {
+      return { ...again, pubLocationText: normalizeLocation(again.pubLocationText) };
+    }
     try {
       const res = await gmRequest({
         method: 'GET',
@@ -345,6 +349,15 @@ export async function fetchOpusDetail(opusId) {
  * @param {string | number} hostMid
  * @returns {Promise<Record<string, string>>} map of dynId -> normalized location
  */
+function normalizeBatchMap(batch) {
+  const out = {};
+  for (const [k, v] of Object.entries(batch)) {
+    const clean = normalizeLocation(v);
+    if (clean) out[k] = clean;
+  }
+  return out;
+}
+
 export async function fetchDynamicSpacePublishIps(hostMid) {
   const midStr = String(hostMid || '').trim();
   const accessKey = (getSettings().accessKey || '').trim();
@@ -352,11 +365,15 @@ export async function fetchDynamicSpacePublishIps(hostMid) {
 
   const batchKey = `dynspace:${midStr}`;
   const cachedBatch = sharedCache.get(batchKey);
-  if (cachedBatch && typeof cachedBatch === 'object') return cachedBatch;
+  if (cachedBatch && typeof cachedBatch === 'object') {
+    return normalizeBatchMap(cachedBatch);
+  }
 
   return apiQueue.run(batchKey, async () => {
     const again = sharedCache.get(batchKey);
-    if (again && typeof again === 'object') return again;
+    if (again && typeof again === 'object') {
+      return normalizeBatchMap(again);
+    }
 
     const qs = appSign(
       {
@@ -415,14 +432,14 @@ export async function fetchDynamicDetailGrpc(dynId) {
   if (!idStr) return '';
   const cacheKey = `dyn:${idStr}`;
   const cached = sharedCache.get(cacheKey);
-  if (typeof cached === 'string') return cached;
+  if (typeof cached === 'string') return normalizeLocation(cached);
 
   const accessKey = (getSettings().accessKey || '').trim();
   if (!accessKey) return '';
 
   return apiQueue.run(`grpc:${cacheKey}`, async () => {
     const again = sharedCache.get(cacheKey);
-    if (typeof again === 'string') return again;
+    if (typeof again === 'string') return normalizeLocation(again);
 
     const buvid = getOrCreateBuvid();
     const metadataBin = new Uint8Array([
@@ -486,7 +503,7 @@ export async function fetchDynamicDetailGrpc(dynId) {
       if (!res.response) return '';
       const rawLoc = extractDynDetailLocationFromGrpc(res.response);
       const loc = normalizeLocation(rawLoc);
-      sharedCache.set(cacheKey, loc, TTL_DYN_IP);
+      sharedCache.set(cacheKey, loc, loc ? TTL_DYN_IP : 5 * 60 * 1000);
       return loc;
     } catch {
       return '';

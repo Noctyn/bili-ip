@@ -439,8 +439,32 @@
     if (typeof raw !== 'string') return '';
     let s = raw.trim();
     if (!s) return '';
-    s = s.replace(/^(?:IP\s*属地|属地|IP|发布于)\s*[：:\s]*/i, '').trim();
-    if (!s || s === 'null' || s === 'undefined') return '';
+
+    const markerRe = /(?:IP\s*属地|属地|发布于)\s*[：:\s]*/gi;
+    let lastEnd = -1;
+    let match;
+    while ((match = markerRe.exec(s)) !== null) {
+      lastEnd = match.index + match[0].length;
+    }
+    if (lastEnd >= 0) {
+      s = s.slice(lastEnd).trim();
+    } else if (/^IP\s*[：:\s]/i.test(s)) {
+      s = s.replace(/^IP\s*[：:\s]*/i, '').trim();
+    }
+
+    s = s
+      .split(/[·•|｜]/)[0]
+      .replace(/\s+\d+(?:\.\d+)?[万亿]?浏览.*$/, '')
+      .trim();
+
+    if (
+      !s ||
+      /^(?:null|undefined)$/i.test(s) ||
+      /^\d+$/.test(s) ||
+      /(?:浏览|阅读|点赞|评论|转发|编辑于|分钟前|小时前|天前|昨天|刚刚|\d{4}[-年/.]\d{1,2})/.test(s)
+    ) {
+      return '';
+    }
     return s;
   }
 
@@ -2263,11 +2287,15 @@
     if (!idStr) return null;
     const cacheKey = `opus:${idStr}`;
     const cached = sharedCache.get(cacheKey);
-    if (cached && typeof cached === 'object') return cached;
+    if (cached && typeof cached === 'object') {
+      return { ...cached, pubLocationText: normalizeLocation(cached.pubLocationText) };
+    }
 
     return apiQueue.run(cacheKey, async () => {
       const again = sharedCache.get(cacheKey);
-      if (again && typeof again === 'object') return again;
+      if (again && typeof again === 'object') {
+        return { ...again, pubLocationText: normalizeLocation(again.pubLocationText) };
+      }
       try {
         const res = await gmRequest({
           method: 'GET',
@@ -2302,6 +2330,14 @@
    * @param {string | number} hostMid
    * @returns {Promise<Record<string, string>>} map of dynId -> normalized location
    */
+  function normalizeBatchMap(batch) {
+    const out = {};
+    for (const [k, v] of Object.entries(batch)) {
+      const clean = normalizeLocation(v);
+      if (clean) out[k] = clean;
+    }
+    return out;
+  }
   async function fetchDynamicSpacePublishIps(hostMid) {
     const midStr = String(hostMid || '').trim();
     const accessKey = (getSettings().accessKey || '').trim();
@@ -2309,11 +2345,15 @@
 
     const batchKey = `dynspace:${midStr}`;
     const cachedBatch = sharedCache.get(batchKey);
-    if (cachedBatch && typeof cachedBatch === 'object') return cachedBatch;
+    if (cachedBatch && typeof cachedBatch === 'object') {
+      return normalizeBatchMap(cachedBatch);
+    }
 
     return apiQueue.run(batchKey, async () => {
       const again = sharedCache.get(batchKey);
-      if (again && typeof again === 'object') return again;
+      if (again && typeof again === 'object') {
+        return normalizeBatchMap(again);
+      }
 
       const qs = appSign(
         {
@@ -2372,14 +2412,14 @@
     if (!idStr) return '';
     const cacheKey = `dyn:${idStr}`;
     const cached = sharedCache.get(cacheKey);
-    if (typeof cached === 'string') return cached;
+    if (typeof cached === 'string') return normalizeLocation(cached);
 
     const accessKey = (getSettings().accessKey || '').trim();
     if (!accessKey) return '';
 
     return apiQueue.run(`grpc:${cacheKey}`, async () => {
       const again = sharedCache.get(cacheKey);
-      if (typeof again === 'string') return again;
+      if (typeof again === 'string') return normalizeLocation(again);
 
       const buvid = getOrCreateBuvid();
       const metadataBin = new Uint8Array([
@@ -2443,7 +2483,7 @@
         if (!res.response) return '';
         const rawLoc = extractDynDetailLocationFromGrpc(res.response);
         const loc = normalizeLocation(rawLoc);
-        sharedCache.set(cacheKey, loc, TTL_DYN_IP);
+        sharedCache.set(cacheKey, loc, loc ? TTL_DYN_IP : 5 * 60 * 1000);
         return loc;
       } catch {
         return '';
@@ -4252,6 +4292,55 @@
 
   const DYN_PUB_SLOT = 'dyn-pub-ip';
   const OPUS_PUB_SLOT = 'opus-pub-ip';
+
+  function extractPageDetailDynId() {
+    if (location.hostname === 't.bilibili.com') {
+      const m = location.pathname.match(/^\/(\d+)/);
+      return m ? m[1] : '';
+    }
+    const opusMatch = location.pathname.match(/^\/opus\/(\d+)/);
+    return opusMatch ? opusMatch[1] : '';
+  }
+
+  function readVueDataCandidate(el) {
+    try {
+      const nodes = [el, el?.wrappedJSObject];
+      for (const node of nodes) {
+        if (!node || typeof node !== 'object') continue;
+        const v = node.__vue__;
+        if (v) {
+          const data = v.data || v.item || v.$props?.data || v.$props?.item;
+          if (data && typeof data === 'object') return data;
+        }
+        const pc = node.__vueParentComponent;
+        if (pc) {
+          const data = pc.props?.data || pc.props?.item || pc.ctx?.data;
+          if (data && typeof data === 'object') return data;
+        }
+      }
+    } catch {
+      // ignore cross-realm Vue access failures
+    }
+    return null;
+  }
+
+  function extractVueDynMeta(itemEl) {
+    const data = readVueDataCandidate(itemEl);
+    if (!data) return null;
+    const auth = data.modules?.module_author;
+    const major = data.modules?.module_dynamic?.major;
+    return {
+      id: data.id_str ? String(data.id_str) : data.id ? String(data.id) : '',
+      type: data.type || '',
+      mid: auth?.mid ? String(auth.mid) : '',
+      pubLocationText: normalizeLocation(auth?.pub_location_text),
+      bvid:
+        major?.archive?.bvid ||
+        extractBvid(major?.archive?.jump_url) ||
+        extractBvid(major?.opus?.jump_url) ||
+        null,
+    };
+  }
   function initDynamicModule() {
     const itemObserver =
       typeof IntersectionObserver !== 'undefined'
@@ -4275,7 +4364,7 @@
       );
       const domBvid = extractBvid(ownVideoLink?.getAttribute('href') || '');
 
-      // 2. Check opus / dynamic link or data attributes (outside .bili-dyn-card-orig)
+      // 2. Check opus / dynamic link, data attributes, Vue component state, or page URL
       const dynIdAttr = itemEl.getAttribute('dyn-id') || itemEl.getAttribute('data-id') || '';
       const opusLink = [...itemEl.querySelectorAll('a[href*="/opus/"], a[href*="t.bilibili.com/"]')].find(
         (a) => !a.closest('.bili-dyn-card-orig')
@@ -4285,6 +4374,18 @@
         const m = (opusLink.getAttribute('href') || '').match(/(?:opus|t\.bilibili\.com)\/(\d+)/);
         if (m) dynId = m[1];
       }
+      const vueMeta = extractVueDynMeta(itemEl);
+      if (!dynId && vueMeta?.id) {
+        dynId = vueMeta.id;
+      }
+      if (!dynId && !itemEl.closest('.bili-dyn-card-orig')) {
+        const isDetailContext =
+          location.hostname === 't.bilibili.com' ||
+          document.querySelectorAll('.bili-dyn-item').length === 1;
+        if (isDetailContext) {
+          dynId = extractPageDetailDynId();
+        }
+      }
 
       // 3. Match against passiveStore.dynamics by dynId or (name + pubTime)
       let meta = dynId ? passiveStore.dynamics.get(dynId) : null;
@@ -4293,7 +4394,12 @@
         const timeText = itemEl.querySelector('.bili-dyn-time')?.textContent?.trim() || '';
         for (const candidate of passiveStore.dynamics.values()) {
           if (candidate.name && candidate.name === nameText) {
-            if (!timeText || (candidate.pubTime && timeText.includes(candidate.pubTime))) {
+            if (
+              !timeText ||
+              !candidate.pubTime ||
+              timeText.includes(candidate.pubTime) ||
+              candidate.pubTime.includes(timeText)
+            ) {
               meta = candidate;
               break;
             }
@@ -4308,17 +4414,25 @@
       const spacePathMid = location.hostname.startsWith('space.bilibili.com')
         ? (location.pathname.match(/^\/(\d+)/) || [])[1] || ''
         : '';
-      const mid = meta?.mid || extractMidFromUrl(avatarLink?.getAttribute('href') || '') || spacePathMid;
+      const mid =
+        meta?.mid ||
+        vueMeta?.mid ||
+        extractMidFromUrl(avatarLink?.getAttribute('href') || '') ||
+        spacePathMid;
 
       // For forwarded dynamics, never borrow the inner forwarded video's bvid as outer Publish IP
-      const isForward = meta?.type === 'DYNAMIC_TYPE_FORWARD' || !!itemEl.querySelector('.bili-dyn-card-orig');
-      const bvid = isForward ? (meta?.bvid || null) : (meta?.bvid || domBvid || null);
+      const isForward =
+        (meta?.type || vueMeta?.type) === 'DYNAMIC_TYPE_FORWARD' ||
+        !!itemEl.querySelector('.bili-dyn-card-orig');
+      const bvid = isForward
+        ? meta?.bvid || vueMeta?.bvid || null
+        : meta?.bvid || vueMeta?.bvid || domBvid || null;
 
       return {
         dynId: meta?.id || dynId,
         mid,
         bvid,
-        pubLocationText: meta?.pubLocationText || '',
+        pubLocationText: normalizeLocation(meta?.pubLocationText || vueMeta?.pubLocationText || ''),
       };
     }
 
@@ -4329,21 +4443,41 @@
       const { dynId, mid, bvid, pubLocationText } = findDynMetadata(itemEl);
 
       const timeEl = itemEl.querySelector('.bili-dyn-time');
-      if (!timeEl) return;
+      if (!timeEl) {
+        delete itemEl.dataset.biliIpSig;
+        return;
+      }
+      if (!dynId && !bvid && !pubLocationText) {
+        delete itemEl.dataset.biliIpSig;
+        return;
+      }
 
-      let pubLoc = pubLocationText;
-      if (bvid) {
-        pubLoc = passiveStore.getVideoLocation(bvid) || (await fetchVideoPublishIp({ bvid }));
-      } else if (!pubLoc && settings.accessKey && dynId) {
-        if (mid) {
-          const map = await fetchDynamicSpacePublishIps(mid);
-          pubLoc = map[dynId] || '';
-        }
-        if (!pubLoc) {
-          pubLoc = await fetchDynamicDetailGrpc(dynId);
+      let pubLoc = normalizeLocation(pubLocationText);
+      let resolvedMid = mid;
+      let resolvedBvid = bvid;
+
+      if (!pubLoc && !resolvedBvid && dynId && !resolvedMid) {
+        const detail = await fetchOpusDetail(dynId);
+        if (detail) {
+          pubLoc = normalizeLocation(detail.pubLocationText);
+          resolvedMid = detail.mid || '';
+          resolvedBvid = detail.bvid || null;
         }
       }
 
+      if (!pubLoc && resolvedBvid) {
+        pubLoc = passiveStore.getVideoLocation(resolvedBvid) || (await fetchVideoPublishIp({ bvid: resolvedBvid }));
+      } else if (!pubLoc && settings.accessKey && dynId) {
+        if (resolvedMid) {
+          const map = await fetchDynamicSpacePublishIps(resolvedMid);
+          pubLoc = normalizeLocation(map[dynId] || '');
+        }
+        if (!pubLoc) {
+          pubLoc = normalizeLocation(await fetchDynamicDetailGrpc(dynId));
+        }
+      }
+
+      pubLoc = normalizeLocation(pubLoc);
       if (!pubLoc || !timeEl.isConnected || isHostHydrating(timeEl)) return;
       upsertBadge(
         timeEl,
@@ -4424,9 +4558,12 @@
       const items = document.querySelectorAll('.bili-dyn-item');
       for (const item of items) {
         if (!item.isConnected || isHostHydrating(item)) continue;
-        const sig = `${item.querySelector('.bili-dyn-title__text')?.textContent?.trim() || ''}|${
-          item.querySelector('.bili-dyn-time')?.textContent?.trim() || ''
-        }|${getSettings().accessKey ? 1 : 0}`;
+        const meta = findDynMetadata(item);
+        const sig = `${meta.dynId || ''}|${meta.bvid || ''}|${
+          item.querySelector('.bili-dyn-title__text')?.textContent?.trim() || ''
+        }|${item.querySelector('.bili-dyn-time')?.textContent?.trim() || ''}|${
+          getSettings().accessKey ? 1 : 0
+        }`;
         if (item.dataset.biliIpSig === sig) continue;
         item.dataset.biliIpSig = sig;
         if (itemObserver) itemObserver.observe(item);

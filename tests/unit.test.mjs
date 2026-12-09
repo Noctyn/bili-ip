@@ -40,12 +40,19 @@ test('md5 & appSign match bilibili-API-collect/docs/misc/sign/APP.md exact vecto
   assert.equal(sp.get('sign'), '01479cf20504d865519ac50f33ba3a7d');
 });
 
-test('normalizeLocation strips prefixes cleanly', () => {
+test('normalizeLocation strips prefixes, separates view counts, and rejects non-location labels', () => {
   assert.equal(normalizeLocation('IP属地：广东'), '广东');
   assert.equal(normalizeLocation('IP属地: 中国香港'), '中国香港');
   assert.equal(normalizeLocation('发布于 浙江'), '浙江');
   assert.equal(normalizeLocation('IP：江苏'), '江苏');
   assert.equal(normalizeLocation('  上海  '), '上海');
+  assert.equal(normalizeLocation('20浏览 IP属地：广东'), '广东');
+  assert.equal(normalizeLocation('1.2万浏览 · IP属地：中国香港'), '中国香港');
+  assert.equal(normalizeLocation('2026年08月23日 15:16 · 20浏览 IP属地：广东'), '广东');
+  assert.equal(normalizeLocation('IP属地：广东 · 20浏览'), '广东');
+  assert.equal(normalizeLocation('20浏览'), '');
+  assert.equal(normalizeLocation('1.2万浏览'), '');
+  assert.equal(normalizeLocation('2026年08月23日 15:16'), '');
   assert.equal(normalizeLocation(''), '');
   assert.equal(normalizeLocation(null), '');
 });
@@ -91,13 +98,19 @@ test('encodeQrMatrix encodes TV auth URL with valid finder, format, and V7 versi
   }
 });
 
-test('protobuf DynDetailReply parser extracts ptime_location_text', () => {
+test('protobuf DynDetailReply parser extracts ptime_location_text and normalizes prefixed views', () => {
   const authorMsg = pbConcat(pbStr(2, 'UP主'), pbStr(14, 'IP属地：浙江'));
   const modMsg = pbConcat(pbInt(1, 1), pbBytes(2, authorMsg));
   const itemMsg = pbConcat(pbInt(1, 1), pbBytes(3, modMsg));
   const replyMsg = pbBytes(1, itemMsg);
   const framed = grpcFrame(replyMsg);
   assert.equal(extractDynDetailLocationFromGrpc(framed), 'IP属地：浙江');
+
+  const viewAuthorMsg = pbConcat(pbStr(2, 'UP主'), pbStr(14, '20浏览 IP属地：广东'));
+  const viewModMsg = pbConcat(pbInt(1, 1), pbBytes(2, viewAuthorMsg));
+  const viewItemMsg = pbConcat(pbInt(1, 1), pbBytes(3, viewModMsg));
+  const viewFramed = grpcFrame(pbBytes(1, viewItemMsg));
+  assert.equal(normalizeLocation(extractDynDetailLocationFromGrpc(viewFramed)), '广东');
 });
 
 test('parseSpaceTagLocation checks both space_tag and space_tag_bottom', () => {
