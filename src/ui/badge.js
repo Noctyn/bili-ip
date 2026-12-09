@@ -260,27 +260,6 @@ export function createIpBadge({
 }
 
 /**
- * Create a lightweight inline badge for dynamic/opus view counts.
- * @param {{ viewsText: string, exactCount?: number, surface?: string }} opts
- * @returns {HTMLSpanElement}
- */
-export function createViewsBadge({ viewsText, exactCount, surface = 'inline' }) {
-  const el = document.createElement('span');
-  const classes = ['bili-ip-badge', 'bili-ip-badge--views'];
-  if (surface && surface !== 'inline') {
-    classes.push(`bili-ip-badge--${surface}`);
-  }
-  el.className = classes.join(' ');
-  el.setAttribute('data-bili-ip-kind', 'views');
-  el.textContent = viewsText;
-  el.title =
-    typeof exactCount === 'number' && exactCount > 0
-      ? `浏览量：${exactCount.toLocaleString()}`
-      : `浏览量：${viewsText}`;
-  return el;
-}
-
-/**
  * Insert or update a badge inside `parent` without creating duplicates.
  * Refuses to mutate DOM while `parent` (or its SSR root `#app`) is hydrating.
  * @param {Element} parent

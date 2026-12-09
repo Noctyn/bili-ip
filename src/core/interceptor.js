@@ -7,7 +7,7 @@
  * - Hover Card user requests (/x/web-interface/card)
  */
 import { pageWindow } from './gm.js';
-import { extractBvid, extractCvId, extractViewText, normalizeLocation } from './location.js';
+import { extractBvid, normalizeLocation } from './location.js';
 import { sharedCache, TTL_VIDEO_IP } from './cache.js';
 
 function normCommentText(txt) {
@@ -154,11 +154,6 @@ class PassiveStore {
         extractBvid(major?.opus?.jump_url) ||
         null;
       const pubLoc = normalizeLocation(auth?.pub_location_text);
-      const viewsText = extractViewText(auth?.views_text || auth?.pub_location_text);
-      const cvId =
-        (major?.article?.id ? String(major.article.id) : null) ||
-        extractCvId(major?.article?.jump_url || major?.opus?.jump_url || '') ||
-        (item?.basic?.rid_type === 12 && item?.basic?.rid_str ? String(item.basic.rid_str) : null);
 
       if (id) {
         this.dynamics.set(id, {
@@ -169,9 +164,7 @@ class PassiveStore {
           pubTime: (auth?.pub_time || '').trim(),
           pubAction: (auth?.pub_action || '').trim(),
           pubLocationText: pubLoc,
-          viewsText,
           bvid,
-          cvId,
         });
         updated = true;
       }

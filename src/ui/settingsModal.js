@@ -575,7 +575,6 @@ export function openSettingsModal(opts = {}) {
     ['enableVideoDetail', '视频详情页'],
     ['enableComments', '评论区'],
     ['enableDynamic', '动态与专栏'],
-    ['showDynamicViews', '动态/专栏浏览量'],
   ];
 
   for (const [key, labelText] of toggles) {

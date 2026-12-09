@@ -154,7 +154,6 @@ export const DEFAULT_SETTINGS = {
   enableVideoDetail: true,
   enableComments: true,
   enableDynamic: true,
-  showDynamicViews: true,
 };
 
 const SETTINGS_KEY = 'bili_ip_settings_v1';
