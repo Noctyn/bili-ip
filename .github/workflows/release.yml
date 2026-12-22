@@ -1,0 +1,57 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build userscript
+        run: npm run build
+
+      - name: Validate version and bundle
+        id: meta
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version")
+          TAG="v${PKG_VER}"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" && "${GITHUB_REF_NAME}" != "${TAG}" ]]; then
+            echo "ERROR: Tag '${GITHUB_REF_NAME}' does not match package.json version '${TAG}'"
+            exit 1
+          fi
+          if ! grep -qE "^// @version[[:space:]]+${PKG_VER}$" bili-ip.user.js; then
+            echo "ERROR: @version in bili-ip.user.js does not match package.json (${PKG_VER})"
+            exit 1
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${PKG_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" bili-ip.user.js --clobber
+          else
+            gh release create "${TAG}" bili-ip.user.js \
+              --title "Bili IP ${TAG}" \
+              --generate-notes
+          fi

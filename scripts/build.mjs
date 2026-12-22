@@ -7,7 +7,11 @@ const rootDir = path.resolve(__dirname, '..');
 const srcDir = path.join(rootDir, 'src');
 const entryFile = path.join(srcDir, 'main.js');
 const iconFile = path.join(rootDir, 'assets', 'icon.svg');
+const pkgFile = path.join(rootDir, 'package.json');
 const outFile = path.join(rootDir, 'bili-ip.user.js');
+
+const pkg = JSON.parse(fs.readFileSync(pkgFile, 'utf8'));
+const VERSION = String(pkg.version || '0.0.0').trim();
 
 const iconSvgCompact = fs.readFileSync(iconFile, 'utf8').replace(/\s+/g, ' ').replace(/>\s+</g, '><').trim();
 const iconDataUri = `data:image/svg+xml;base64,${Buffer.from(iconSvgCompact, 'utf8').toString('base64')}`;
@@ -15,7 +19,7 @@ const iconDataUri = `data:image/svg+xml;base64,${Buffer.from(iconSvgCompact, 'ut
 const METADATA = `// ==UserScript==
 // @name         哔哩哔哩网页版 IP 属地
 // @namespace    https://github.com/Noctyn/bili-ip
-// @version      1.3.7
+// @version      ${VERSION}
 // @description  在 B 站网页版视频、评论、动态、个人主页及用户悬浮名片上显示 IP 属地
 // @author       Noctyn
 // @license      MIT
@@ -89,6 +93,8 @@ const bundle = `${METADATA}
 
 (() => {
   'use strict';
+
+  const BILI_IP_VERSION = ${JSON.stringify(VERSION)};
 
 ${chunks.join('\n\n')}
 })();

@@ -33,6 +33,8 @@
 (() => {
   'use strict';
 
+  const BILI_IP_VERSION = "1.3.7";
+
   // --- src/core/gm.js ---
   /**
    * Tampermonkey GM_* API wrapper with optional test-bridge fallback
@@ -3220,7 +3222,8 @@
       if (opts.onChanged) opts.onChanged();
     });
     const ver = document.createElement('span');
-    ver.textContent = 'Bili IP v1.3.7';
+    const appVer = typeof BILI_IP_VERSION === 'string' ? BILI_IP_VERSION : 'dev';
+    ver.textContent = `Bili IP v${appVer}`;
     footer.append(cacheBtn, ver);
     panel.appendChild(footer);
   

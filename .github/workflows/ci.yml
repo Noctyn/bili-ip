@@ -1,0 +1,41 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Run unit tests
+        run: npm test
+
+      - name: Build userscript
+        run: npm run build
+
+      - name: Verify bundle matches src/ and package.json version
+        run: |
+          PKG_VER=$(node -p "require('./package.json').version")
+          if ! grep -qE "^// @version[[:space:]]+${PKG_VER}$" bili-ip.user.js; then
+            echo "ERROR: @version in bili-ip.user.js does not match package.json (${PKG_VER})"
+            exit 1
+          fi
+          git diff --exit-code -- bili-ip.user.js || {
+            echo "ERROR: bili-ip.user.js is out of sync with src/. Please run 'npm run build' and commit the updated file."
+            exit 1
+          }
