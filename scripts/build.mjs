@@ -61,7 +61,7 @@ function collect(file) {
   const norm = path.resolve(file);
   if (visited.has(norm)) return;
   visited.add(norm);
-  const code = fs.readFileSync(norm, 'utf8');
+  const code = fs.readFileSync(norm, 'utf8').replace(/\r\n/g, '\n');
   const importRe = /^\s*import\s+(?:[\s\S]*?)\s+from\s+['"](.+?)['"];?\s*$/gm;
   let m;
   while ((m = importRe.exec(code)) !== null) {
