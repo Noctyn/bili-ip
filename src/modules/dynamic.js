@@ -4,19 +4,21 @@
  * matching Bilibili App's presentation without adding badges to author names.
  */
 import {
+  fetchArticlePublishIp,
   fetchDynamicDetailGrpc,
   fetchDynamicSpacePublishIps,
   fetchOpusDetail,
   fetchVideoPublishIp,
 } from '../core/api.js';
-import { getSettings } from '../core/gm.js';
+import { getSettings, pageWindow } from '../core/gm.js';
 import { isHostHydrating } from '../core/hydration.js';
 import { passiveStore } from '../core/interceptor.js';
 import { extractBvid, extractMidFromUrl, normalizeLocation } from '../core/location.js';
-import { createIpBadge, upsertBadge } from '../ui/badge.js';
+import { createIpBadge, removeBadge, upsertBadge } from '../ui/badge.js';
 
 const DYN_PUB_SLOT = 'dyn-pub-ip';
 const OPUS_PUB_SLOT = 'opus-pub-ip';
+const ARTICLE_PUB_SLOT = 'article-pub-ip';
 
 function extractPageDetailDynId() {
   if (location.hostname === 't.bilibili.com') {
@@ -218,17 +220,74 @@ export function initDynamicModule() {
     );
   }
 
+  async function hydrateArticlePage() {
+    const m = location.pathname.match(/^\/read\/cv(\d+)/i);
+    if (!m) return;
+    const cvId = m[1];
+    const settings = getSettings();
+
+    const detailEl = document.querySelector('.article-detail, .article-read-info');
+    if (!detailEl || isHostHydrating(detailEl)) return;
+    if (!settings.enableDynamic) {
+      removeBadge(detailEl, ARTICLE_PUB_SLOT);
+      delete detailEl.dataset.biliIpPubKey;
+      return;
+    }
+
+    const publishText = detailEl.querySelector('.publish-text');
+    if (!publishText || isHostHydrating(publishText)) return;
+
+    if (
+      detailEl.dataset.biliIpPubKey === cvId &&
+      detailEl.querySelector(`[data-bili-ip-slot="${ARTICLE_PUB_SLOT}"]`)
+    ) {
+      return;
+    }
+    detailEl.dataset.biliIpPubKey = cvId;
+
+    const loc = await fetchArticlePublishIp(cvId);
+    if (!loc) return;
+
+    const curDetail = document.querySelector('.article-detail, .article-read-info');
+    const curPublishText = curDetail?.querySelector('.publish-text');
+    if (!curDetail || !curPublishText || isHostHydrating(curPublishText)) {
+      delete detailEl.dataset.biliIpPubKey;
+      return;
+    }
+
+    const ok = upsertBadge(
+      curPublishText,
+      ARTICLE_PUB_SLOT,
+      createIpBadge({
+        kind: 'publish',
+        location: loc,
+        surface: 'inline',
+        tooltip: `IP属地：${loc}`,
+      }),
+      { mode: 'after' }
+    );
+    if (!ok) {
+      delete detailEl.dataset.biliIpPubKey;
+    }
+  }
+
   async function hydrateOpusPage() {
     const m = location.pathname.match(/^\/opus\/(\d+)/);
     if (!m) return;
     const opusId = m[1];
     const settings = getSettings();
-    if (!settings.enableDynamic) return;
 
     const authEl = document.querySelector('.opus-module-author');
     if (!authEl || isHostHydrating(authEl)) return;
+    if (!settings.enableDynamic) {
+      removeBadge(authEl, OPUS_PUB_SLOT);
+      delete authEl.dataset.biliIpPubKey;
+      return;
+    }
 
-    const pubTextEl = authEl.querySelector('.opus-module-author__pub__text');
+    const pubTextEl =
+      authEl.querySelector('.opus-module-author__pub__text') ||
+      authEl.querySelector('.opus-module-author__pub');
     if (!pubTextEl || isHostHydrating(pubTextEl)) return;
 
     const reqKey = `${opusId}|${settings.accessKey ? 1 : 0}`;
@@ -246,6 +305,12 @@ export function initDynamicModule() {
     }
 
     let pubLoc = meta?.pubLocationText || '';
+    if (!pubLoc) {
+      const basic = pageWindow?.__INITIAL_STATE__?.detail?.basic;
+      if (basic?.rid_str && basic.article_type === 0) {
+        pubLoc = await fetchArticlePublishIp(basic.rid_str);
+      }
+    }
     if (!pubLoc && meta?.bvid) {
       pubLoc =
         passiveStore.getVideoLocation(meta.bvid) ||
@@ -257,7 +322,9 @@ export function initDynamicModule() {
     if (!pubLoc) return;
 
     const curAuth = document.querySelector('.opus-module-author');
-    const curPubText = curAuth?.querySelector('.opus-module-author__pub__text');
+    const curPubText =
+      curAuth?.querySelector('.opus-module-author__pub__text') ||
+      curAuth?.querySelector('.opus-module-author__pub');
     if (!curPubText || isHostHydrating(curPubText)) {
       delete authEl.dataset.biliIpPubKey;
       return;
@@ -305,9 +372,9 @@ export function initDynamicModule() {
   });
 
   function refresh() {
-    if (!getSettings().enableDynamic) return;
     scanDynamicItems();
     hydrateOpusPage();
+    hydrateArticlePage();
   }
 
   return { refresh };

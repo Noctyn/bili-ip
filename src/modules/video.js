@@ -76,7 +76,7 @@ export function initVideoModule() {
   });
 
   function refresh() {
-    if (!/^\/(video|list|bangumi\/play)\//.test(location.pathname)) return;
+    if (!/^\/(video|list|bangumi\/play|cheese\/play|festival)\//.test(location.pathname)) return;
     refreshVideoPublishIp();
   }
 

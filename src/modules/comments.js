@@ -1,19 +1,61 @@
 /**
- * Comments module (`bili-comments` Shadow DOM + legacy `.reply-list`).
- * Displays comment Publish IP (`IP属地：XX`) next to `#pubdate` / `.reply-time`
- * on top-level comments and sub-replies, matching Bilibili App.
+ * Comments module covering all 3 Bilibili web comment engines:
+ * 1. Lit Web Components (`bili-comments` / `bili-comment-action-buttons-renderer` Shadow DOM hook + scanner)
+ *    — Video, List, Bangumi, Cheese, Topic, Festival, Manga, Live, Space Dynamic, Dynamic/Opus
+ * 2. Legacy `bbComment` (`window.bbComment` `_createListCon` / `_createSubReplyItem` hook)
+ *    — Blackboard activity/topic pages, Blackroom ban pages, legacy dynamic detail
+ * 3. Vue 3 comment lists (`.reply-list` -> `.reply-item` / `.sub-reply-item` / `.list-item`)
+ *    — Newer Blackboard activity pages (via Vue props + passiveStore fallback)
  */
-import { getSettings } from '../core/gm.js';
+import { getSettings, pageWindow } from '../core/gm.js';
 import { passiveStore } from '../core/interceptor.js';
 import { extractMidFromUrl, normalizeLocation } from '../core/location.js';
-import { createIpBadge, upsertBadge } from '../ui/badge.js';
+import { createIpBadge, removeBadge, upsertBadge } from '../ui/badge.js';
 import { ensureShadowStyle } from '../ui/styles.js';
 
 const observedRoots = new WeakSet();
+const patchedLitPrototypes = new WeakSet();
+const patchedBbConstructors = new WeakSet();
 const PUB_SLOT = 'comment-pub-ip';
 
-function getLitDataLocation(rendererEl) {
-  const candidates = [rendererEl?.data, rendererEl?.__data, rendererEl?._data];
+let commentHooksInstalled = false;
+let commentHooksActive = true;
+
+function escapeHtml(str) {
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+/**
+ * Inject our unified IP badge HTML into a legacy `bbComment` rendered string
+ * (supports both standard `<span class="reply-time">` and variation `<span class="time">`).
+ * @param {string} html
+ * @param {unknown} rawLocation
+ * @returns {string}
+ */
+export function injectBbCommentLocationHtml(html, rawLocation) {
+  if (typeof html !== 'string' || !html) return html;
+  if (html.includes(`data-bili-ip-slot="${PUB_SLOT}"`)) return html;
+  const loc = normalizeLocation(rawLocation);
+  if (!loc) return html;
+
+  const safeLoc = escapeHtml(loc);
+  const badgeHtml = `<span class="bili-ip-badge bili-ip-badge--publish" data-bili-ip-kind="publish" data-bili-ip-slot="${PUB_SLOT}" title="IP属地：${safeLoc}">IP属地：${safeLoc}</span>`;
+
+  if (/<span class="reply-time">[\s\S]*?<\/span>/.test(html)) {
+    return html.replace(/(<span class="reply-time">[\s\S]*?<\/span>)/, `$1${badgeHtml}`);
+  }
+  if (/<span class="time">[\s\S]*?<\/span>/.test(html)) {
+    return html.replace(/(<span class="time">[\s\S]*?<\/span>)/, `$1${badgeHtml}`);
+  }
+  return html;
+}
+
+function getLitDataLocation(el) {
+  const candidates = [el?.data, el?.__data, el?._data];
   for (const d of candidates) {
     const loc = normalizeLocation(d?.reply_control?.location);
     if (loc) return loc;
@@ -30,6 +72,164 @@ function getLitDataMeta(rendererEl) {
     text: d.content?.message || '',
     timeText: d.reply_control?.time_desc || '',
   };
+}
+
+function getVueReplyLocation(itemEl) {
+  try {
+    const nodes = [itemEl, itemEl?.wrappedJSObject];
+    for (const node of nodes) {
+      if (!node || typeof node !== 'object') continue;
+      const vueEntries = Array.isArray(node.__vue__)
+        ? node.__vue__
+        : node.__vue__
+          ? [node.__vue__]
+          : [];
+      for (const v of vueEntries) {
+        const props = v?.vnode?.props || v?.$props || v?.props;
+        const loc = normalizeLocation(
+          props?.subReply?.reply_control?.location || props?.reply?.reply_control?.location
+        );
+        if (loc) return loc;
+      }
+      const pc = node.__vueParentComponent;
+      if (pc?.props) {
+        const loc = normalizeLocation(
+          pc.props.subReply?.reply_control?.location || pc.props.reply?.reply_control?.location
+        );
+        if (loc) return loc;
+      }
+    }
+  } catch {
+    // ignore cross-realm Vue access errors
+  }
+  return '';
+}
+
+function updateLitActionButtons(actionsEl) {
+  const sr = actionsEl?.shadowRoot;
+  if (!sr) return;
+  const pubdate = sr.querySelector('#pubdate');
+  if (!pubdate) return;
+
+  if (!commentHooksActive || !getSettings().enableComments) {
+    removeBadge(sr, PUB_SLOT);
+    return;
+  }
+
+  const loc = getLitDataLocation(actionsEl);
+  if (!loc) {
+    return;
+  }
+  ensureShadowStyle(sr);
+  const badge = createIpBadge({
+    kind: 'publish',
+    location: loc,
+    surface: 'inline',
+    tooltip: `IP属地：${loc}`,
+  });
+  upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after' });
+}
+
+function patchLitActionButtonsClass(ctor) {
+  const proto = ctor?.prototype;
+  if (!proto || typeof proto.update !== 'function' || patchedLitPrototypes.has(proto)) {
+    return ctor;
+  }
+  patchedLitPrototypes.add(proto);
+  const origUpdate = proto.update;
+  proto.update = function patchedUpdate(...args) {
+    const res = origUpdate.apply(this, args);
+    try {
+      updateLitActionButtons(this);
+    } catch {
+      // keep host comment component resilient
+    }
+    return res;
+  };
+  return ctor;
+}
+
+function patchBbCommentClass(bbCommentCtor) {
+  const proto = bbCommentCtor?.prototype;
+  if (!proto || patchedBbConstructors.has(bbCommentCtor)) return;
+  patchedBbConstructors.add(bbCommentCtor);
+
+  for (const method of ['_createListCon', '_createSubReplyItem']) {
+    const orig = proto[method];
+    if (typeof orig !== 'function') continue;
+    proto[method] = function patchedCreateReply(item, ...rest) {
+      const html = orig.call(this, item, ...rest);
+      if (!commentHooksActive || !getSettings().enableComments) {
+        return html;
+      }
+      try {
+        return injectBbCommentLocationHtml(html, item?.reply_control?.location);
+      } catch {
+        return html;
+      }
+    };
+  }
+}
+
+export function setCommentHooksActive(flag) {
+  commentHooksActive = Boolean(flag);
+}
+
+export function installCommentHooks() {
+  if (commentHooksInstalled || !pageWindow) return;
+  commentHooksInstalled = true;
+
+  // 1. Hook Lit `bili-comment-action-buttons-renderer`
+  try {
+    const ce = pageWindow.customElements;
+    if (ce && typeof ce.define === 'function') {
+      const existing = typeof ce.get === 'function' ? ce.get('bili-comment-action-buttons-renderer') : null;
+      if (existing) {
+        patchLitActionButtonsClass(existing);
+      } else {
+        const origDefine = ce.define.bind(ce);
+        ce.define = function patchedDefine(name, ctor, options) {
+          if (name === 'bili-comment-action-buttons-renderer' && typeof ctor === 'function') {
+            try {
+              patchLitActionButtonsClass(ctor);
+            } catch {
+              // fallback to unpatched ctor
+            }
+          }
+          return origDefine(name, ctor, options);
+        };
+      }
+    }
+  } catch {
+    // ignore environments with non-configurable customElements
+  }
+
+  // 2. Hook legacy `window.bbComment`
+  try {
+    if (pageWindow.bbComment) {
+      patchBbCommentClass(pageWindow.bbComment);
+    } else {
+      let currentBbComment;
+      Object.defineProperty(pageWindow, 'bbComment', {
+        configurable: true,
+        get() {
+          return currentBbComment;
+        },
+        set(val) {
+          currentBbComment = val;
+          if (val) {
+            try {
+              patchBbCommentClass(val);
+            } catch {
+              // ignore patch error
+            }
+          }
+        },
+      });
+    }
+  } catch {
+    // ignore non-configurable window.bbComment
+  }
 }
 
 function extractRendererDomMeta(rendererEl) {
@@ -60,7 +260,7 @@ function extractRendererDomMeta(rendererEl) {
 export function initCommentsModule() {
   let scheduled = false;
 
-  function processCommentRenderer(rendererEl) {
+  function processCommentRenderer(rendererEl, enabled) {
     const sr = rendererEl.shadowRoot;
     if (!sr) return;
     observeRoot(sr);
@@ -69,74 +269,89 @@ export function initCommentsModule() {
     if (actions && actions.shadowRoot) {
       observeRoot(actions.shadowRoot);
       const pubdate = actions.shadowRoot.querySelector('#pubdate');
-      if (pubdate) {
-        let loc = getLitDataLocation(rendererEl);
-        if (!loc) {
-          const litMeta = getLitDataMeta(rendererEl);
-          const domMeta = extractRendererDomMeta(rendererEl);
-          loc = passiveStore.lookupReplyLocation({
-            rpid: litMeta.rpid || rendererEl.getAttribute('data-id') || '',
-            mid: litMeta.mid || domMeta.mid,
-            text: litMeta.text || domMeta.text,
-            timeText: litMeta.timeText || domMeta.timeText,
-          });
-        }
-        if (loc) {
-          ensureShadowStyle(actions.shadowRoot);
-          const badge = createIpBadge({
-            kind: 'publish',
-            location: loc,
-            surface: 'inline',
-            tooltip: `IP属地：${loc}`,
-          });
-          upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after' });
-        }
+      if (!pubdate) return;
+      if (!enabled) {
+        removeBadge(actions.shadowRoot, PUB_SLOT);
+        return;
+      }
+      let loc = getLitDataLocation(actions) || getLitDataLocation(rendererEl);
+      if (!loc) {
+        const litMeta = getLitDataMeta(actions).rpid
+          ? getLitDataMeta(actions)
+          : getLitDataMeta(rendererEl);
+        const domMeta = extractRendererDomMeta(rendererEl);
+        loc = passiveStore.lookupReplyLocation({
+          rpid: litMeta.rpid || rendererEl.getAttribute('data-id') || '',
+          mid: litMeta.mid || domMeta.mid,
+          text: litMeta.text || domMeta.text,
+          timeText: litMeta.timeText || domMeta.timeText,
+        });
+      }
+      if (loc) {
+        ensureShadowStyle(actions.shadowRoot);
+        const badge = createIpBadge({
+          kind: 'publish',
+          location: loc,
+          surface: 'inline',
+          tooltip: `IP属地：${loc}`,
+        });
+        upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after' });
       }
     }
   }
 
-  function scanShadowTree(root) {
+  function scanShadowTree(root, enabled) {
     if (!root) return;
     observeRoot(root);
 
     const hosts = root.querySelectorAll('bili-comments');
     for (const h of hosts) {
-      if (h.shadowRoot) scanShadowTree(h.shadowRoot);
+      if (h.shadowRoot) scanShadowTree(h.shadowRoot, enabled);
     }
 
     const threads = root.querySelectorAll('bili-comment-thread-renderer');
     for (const t of threads) {
-      if (t.shadowRoot) scanShadowTree(t.shadowRoot);
+      if (t.shadowRoot) scanShadowTree(t.shadowRoot, enabled);
     }
 
     const repliesBoxes = root.querySelectorAll('bili-comment-replies-renderer');
     for (const rb of repliesBoxes) {
-      if (rb.shadowRoot) scanShadowTree(rb.shadowRoot);
+      if (rb.shadowRoot) scanShadowTree(rb.shadowRoot, enabled);
     }
 
     const renderers = root.querySelectorAll('bili-comment-renderer, bili-comment-reply-renderer');
     for (const r of renderers) {
-      processCommentRenderer(r);
+      processCommentRenderer(r, enabled);
     }
 
-    // Legacy non-shadow comment fallback
-    const legacyItems = root.querySelectorAll('.reply-item, .sub-reply-item');
+    // Legacy bbComment & Vue 3 non-shadow comment lists (`.reply-item`, `.sub-reply-item`, `.list-item`)
+    const legacyItems = root.querySelectorAll('.reply-item, .sub-reply-item, .list-item');
     for (const item of legacyItems) {
-      const rpid = item.getAttribute('data-id') || '';
-      const timeEl = item.querySelector('.reply-time, .sub-reply-time');
+      const timeEl = item.querySelector(
+        '.reply-time, .sub-reply-time, .info > .time, .reply-info > .time, .sub-reply-info > .time'
+      );
       if (!timeEl) continue;
-      const userLink = item.querySelector('.user-name, .sub-user-name');
-      const mid =
-        userLink?.getAttribute('data-user-id') ||
-        extractMidFromUrl(userLink?.getAttribute('href') || '') ||
-        '';
-      const msgEl = item.querySelector('.reply-content, .sub-reply-content');
-      const loc = passiveStore.lookupReplyLocation({
-        rpid,
-        mid,
-        text: msgEl?.textContent || '',
-        timeText: timeEl.textContent || '',
-      });
+      if (!enabled) {
+        removeBadge(item, PUB_SLOT);
+        continue;
+      }
+      let loc = getVueReplyLocation(item);
+      if (!loc) {
+        const rpid = item.getAttribute('data-id') || '';
+        const userLink = item.querySelector('.user-name, .sub-user-name, .user .name');
+        const mid =
+          userLink?.getAttribute('data-user-id') ||
+          userLink?.getAttribute('data-usercard-mid') ||
+          extractMidFromUrl(userLink?.getAttribute('href') || '') ||
+          '';
+        const msgEl = item.querySelector('.reply-content, .sub-reply-content, .text, .text-con');
+        loc = passiveStore.lookupReplyLocation({
+          rpid,
+          mid,
+          text: msgEl?.textContent || '',
+          timeText: timeEl.textContent || '',
+        });
+      }
       if (loc) {
         const badge = createIpBadge({
           kind: 'publish',
@@ -154,8 +369,7 @@ export function initCommentsModule() {
     scheduled = true;
     setTimeout(() => {
       scheduled = false;
-      if (!getSettings().enableComments) return;
-      scanShadowTree(document);
+      scanShadowTree(document, !!getSettings().enableComments);
     }, 120);
   }
 
@@ -171,14 +385,12 @@ export function initCommentsModule() {
     mo.observe(root, { childList: true, subtree: true });
   }
 
-  // Listen to passive interceptor updates
   passiveStore.onUpdate((kind) => {
     if (kind === 'reply') scheduleScan();
   });
 
   function refresh() {
-    if (!getSettings().enableComments) return;
-    scanShadowTree(document);
+    scanShadowTree(document, !!getSettings().enableComments);
   }
 
   return { refresh };

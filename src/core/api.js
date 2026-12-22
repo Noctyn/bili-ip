@@ -344,6 +344,43 @@ export async function fetchOpusDetail(opusId) {
 }
 
 /**
+ * Fetch article author Publish IP via `api.bilibili.com/x/article/viewinfo` (uses web login cookies, no access_key required).
+ * Works for classic `/read/cv<id>` and Opus articles (`__INITIAL_STATE__.detail.basic.article_type === 0`).
+ * @param {string | number} cvId
+ * @returns {Promise<string>}
+ */
+export async function fetchArticlePublishIp(cvId) {
+  const idStr = String(cvId || '').trim();
+  if (!idStr || !/^\d+$/.test(idStr)) return '';
+  const cacheKey = `articleip:${idStr}`;
+  const cached = sharedCache.get(cacheKey);
+  if (typeof cached === 'string') return normalizeLocation(cached);
+
+  return apiQueue.run(cacheKey, async () => {
+    const again = sharedCache.get(cacheKey);
+    if (typeof again === 'string') return normalizeLocation(again);
+    try {
+      const res = await gmRequest({
+        method: 'GET',
+        url: `https://api.bilibili.com/x/article/viewinfo?id=${encodeURIComponent(idStr)}`,
+        headers: {
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+          'Referer': `https://www.bilibili.com/read/cv${idStr}`,
+        },
+        anonymous: false,
+      });
+      const json = parseJsonSafe(res.responseText);
+      if (!json || json.code !== 0) return '';
+      const loc = normalizeLocation(json.data?.location);
+      sharedCache.set(cacheKey, loc, loc ? TTL_DYN_IP : 5 * 60 * 1000);
+      return loc;
+    } catch {
+      return '';
+    }
+  });
+}
+
+/**
  * Fetch dynamic Publish IP via `api.bilibili.com/x/v2/dynamic/dyn/space` (requires access_key).
  * Caches all returned dynamics for `hostMid` in one batch.
  * @param {string | number} hostMid

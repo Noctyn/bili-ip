@@ -11,12 +11,13 @@ import { injectGlobalStyle } from './ui/styles.js';
 import { openSettingsModal } from './ui/settingsModal.js';
 import { initSpaceModule } from './modules/space.js';
 import { initHoverCardModule } from './modules/hoverCard.js';
-import { initCommentsModule } from './modules/comments.js';
+import { initCommentsModule, installCommentHooks } from './modules/comments.js';
 import { initVideoModule } from './modules/video.js';
 import { initDynamicModule } from './modules/dynamic.js';
 
-// 1. Hook network at document-start before page scripts make initial API calls
+// 1. Hook network and comment engines at document-start before page scripts make initial API calls
 installInterceptor();
+installCommentHooks();
 
 const docRef = typeof document !== 'undefined' ? document : null;
 const hydrationGate = createHydrationGate({ win: pageWindow, doc: docRef });

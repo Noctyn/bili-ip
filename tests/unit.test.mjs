@@ -28,6 +28,7 @@ import {
   createHydrationGate,
 } from '../src/core/hydration.js';
 import { parseColorLuminance } from '../src/ui/settingsModal.js';
+import { injectBbCommentLocationHtml } from '../src/modules/comments.js';
 
 test('md5 & appSign match bilibili-API-collect/docs/misc/sign/APP.md exact vector', () => {
   assert.equal(md5('hello'), '5d41402abc4b2a76b9719d911017c592');
@@ -406,4 +407,25 @@ test('generateBuvid, getOrCreateBuvid, and generateBiliTraceId match official fo
   assert.match(t1, /^[0-9a-f]{32}:[0-9a-f]{16}:0:0$/);
   assert.match(t2, /^[0-9a-f]{32}:[0-9a-f]{16}:0:0$/);
   assert.notEqual(t1, t2);
+});
+
+test('injectBbCommentLocationHtml handles standard reply-time, variation time, escaping, and idempotency', () => {
+  const standard = '<div class="info"><span class="reply-time">2026-12-20 10:00</span></div>';
+  const out1 = injectBbCommentLocationHtml(standard, 'IP属地：广东');
+  assert.ok(out1.includes('</span><span class="bili-ip-badge bili-ip-badge--publish"'));
+  assert.ok(out1.includes('data-bili-ip-slot="comment-pub-ip"'));
+  assert.ok(out1.includes('>IP属地：广东</span>'));
+  assert.equal(injectBbCommentLocationHtml(out1, 'IP属地：广东'), out1);
+
+  const variation = '<div class="info"><span class="time">2026-12-20</span></div>';
+  const out2 = injectBbCommentLocationHtml(variation, 'IP属地：中国香港');
+  assert.ok(out2.includes('<span class="time">2026-12-20</span><span class="bili-ip-badge'));
+  assert.ok(out2.includes('>IP属地：中国香港</span>'));
+
+  const escaped = injectBbCommentLocationHtml(variation, 'IP属地：<script>');
+  assert.ok(!escaped.includes('<script>'));
+  assert.ok(escaped.includes('&lt;script&gt;'));
+
+  assert.equal(injectBbCommentLocationHtml(standard, ''), standard);
+  assert.equal(injectBbCommentLocationHtml(standard, '20浏览'), standard);
 });

@@ -30,6 +30,7 @@ const METADATA = `// ==UserScript==
 // @match        https://search.bilibili.com/*
 // @match        https://live.bilibili.com/*
 // @match        https://message.bilibili.com/*
+// @match        https://manga.bilibili.com/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue

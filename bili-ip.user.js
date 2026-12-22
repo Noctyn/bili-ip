@@ -16,6 +16,7 @@
 // @match        https://search.bilibili.com/*
 // @match        https://live.bilibili.com/*
 // @match        https://message.bilibili.com/*
+// @match        https://manga.bilibili.com/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -37,28 +38,26 @@
    * Tampermonkey GM_* API wrapper with optional test-bridge fallback
    * (`window.__BILI_IP_GM_BRIDGE__`) so the compiled userscript runs identically
    * in Tampermonkey and in Patchright E2E verification.
-   */
-  const pageWindow =
+   */const pageWindow =
     typeof unsafeWindow !== 'undefined'
       ? unsafeWindow
       : typeof window !== 'undefined'
         ? window
         : globalThis;
-
+  
   const MEMORY_STORE = new Map();
-
+  
   function getBridge() {
     return pageWindow && pageWindow.__BILI_IP_GM_BRIDGE__ ? pageWindow.__BILI_IP_GM_BRIDGE__ : null;
   }
-
+  
   /**
    * Read persisted setting or cache value.
    * @template T
    * @param {string} key
    * @param {T} defaultValue
    * @returns {T}
-   */
-  function gmGet(key, defaultValue) {
+   */function gmGet(key, defaultValue) {
     const bridge = getBridge();
     if (bridge && typeof bridge.getValue === 'function') {
       const val = bridge.getValue(key);
@@ -69,13 +68,12 @@
     }
     return MEMORY_STORE.has(key) ? MEMORY_STORE.get(key) : defaultValue;
   }
-
+  
   /**
    * Persist setting or cache value.
    * @param {string} key
    * @param {unknown} value
-   */
-  function gmSet(key, value) {
+   */function gmSet(key, value) {
     const bridge = getBridge();
     if (bridge && typeof bridge.setValue === 'function') {
       bridge.setValue(key, value);
@@ -87,12 +85,11 @@
     }
     MEMORY_STORE.set(key, value);
   }
-
+  
   /**
    * Inject CSS stylesheet into the page document.
    * @param {string} css
-   */
-  function gmAddStyle(css) {
+   */function gmAddStyle(css) {
     if (typeof GM_addStyle === 'function') {
       GM_addStyle(css);
       return;
@@ -103,18 +100,17 @@
       (document.head || document.documentElement).appendChild(style);
     }
   }
-
+  
   /**
    * Register a Tampermonkey menu command.
    * @param {string} title
    * @param {() => void} callback
-   */
-  function gmRegisterMenu(title, callback) {
+   */function gmRegisterMenu(title, callback) {
     if (typeof GM_registerMenuCommand === 'function') {
       GM_registerMenuCommand(title, callback);
     }
   }
-
+  
   /**
    * Perform cross-origin HTTP request using GM_xmlhttpRequest or test bridge.
    * Supports text/json/arraybuffer responseType.
@@ -128,8 +124,7 @@
    *   anonymous?: boolean,
    * }} opts
    * @returns {Promise<{ status: number, responseText: string, response: unknown, headers: string }>}
-   */
-  function gmRequest(opts) {
+   */function gmRequest(opts) {
     const bridge = getBridge();
     if (bridge && typeof bridge.request === 'function') {
       let payload = opts;
@@ -148,7 +143,7 @@
         return res;
       });
     }
-
+  
     return new Promise((resolve, reject) => {
       if (typeof GM_xmlhttpRequest !== 'function') {
         reject(new Error('GM_xmlhttpRequest is unavailable'));
@@ -178,8 +173,7 @@
         },
       });
     });
-  }
-  const DEFAULT_SETTINGS = {
+  }const DEFAULT_SETTINGS = {
     accessKey: '',
     accessKeyAppKey: '783bbb7264451d82',
     enableSpace: true,
@@ -188,27 +182,25 @@
     enableComments: true,
     enableDynamic: true,
   };
-
+  
   const SETTINGS_KEY = 'bili_ip_settings_v1';
-
+  
   /**
    * Load user configuration merged with defaults.
    * @returns {typeof DEFAULT_SETTINGS}
-   */
-  function getSettings() {
+   */function getSettings() {
     const saved = gmGet(SETTINGS_KEY, null);
     if (!saved || typeof saved !== 'object') {
       return { ...DEFAULT_SETTINGS };
     }
     return { ...DEFAULT_SETTINGS, ...saved };
   }
-
+  
   /**
    * Persist partial configuration updates.
    * @param {Partial<typeof DEFAULT_SETTINGS>} partial
    * @returns {typeof DEFAULT_SETTINGS}
-   */
-  function saveSettings(partial) {
+   */function saveSettings(partial) {
     const next = { ...getSettings(), ...partial };
     gmSet(SETTINGS_KEY, next);
     return next;
@@ -428,18 +420,17 @@
   /**
    * IP location text normalization and ID extraction helpers.
    */
-
+  
   /**
    * Normalize raw Bilibili IP location strings into clean region labels.
    * E.g. "IP属地：广东" -> "广东", "发布于 浙江" -> "浙江".
    * @param {unknown} raw
    * @returns {string}
-   */
-  function normalizeLocation(raw) {
+   */function normalizeLocation(raw) {
     if (typeof raw !== 'string') return '';
     let s = raw.trim();
     if (!s) return '';
-
+  
     const markerRe = /(?:IP\s*属地|属地|发布于)\s*[：:\s]*/gi;
     let lastEnd = -1;
     let match;
@@ -451,12 +442,12 @@
     } else if (/^IP\s*[：:\s]/i.test(s)) {
       s = s.replace(/^IP\s*[：:\s]*/i, '').trim();
     }
-
+  
     s = s
       .split(/[·•|｜]/)[0]
       .replace(/\s+\d+(?:\.\d+)?[万亿]?浏览.*$/, '')
       .trim();
-
+  
     if (
       !s ||
       /^(?:null|undefined)$/i.test(s) ||
@@ -467,24 +458,22 @@
     }
     return s;
   }
-
+  
   /**
    * Extract BV ID from a URL or text string.
    * @param {unknown} str
    * @returns {string | null}
-   */
-  function extractBvid(str) {
+   */function extractBvid(str) {
     if (typeof str !== 'string' || !str) return null;
     const m = str.match(/BV1[0-9A-Za-z]{9}/);
     return m ? m[0] : null;
   }
-
+  
   /**
    * Extract numeric user mid from a space URL or profile href.
    * @param {unknown} url
    * @returns {string | null}
-   */
-  function extractMidFromUrl(url) {
+   */function extractMidFromUrl(url) {
     if (typeof url !== 'string' || !url) return null;
     const m = url.match(/space\.bilibili\.com\/(\d+)/);
     return m ? m[1] : null;
@@ -652,13 +641,12 @@
    * - Videos (Related / Ranking / Popular / View pub_location)
    * - Dynamics & Opus (dynId -> mid, bvid, pubLocationText, pubTime)
    * - Hover Card user requests (/x/web-interface/card)
-   */
-
+   */
   function normCommentText(txt) {
     if (typeof txt !== 'string') return '';
     return txt.replace(/\s+/g, '').slice(0, 24);
   }
-
+  
   class PassiveStore {
     constructor() {
       this.replyById = new Map();
@@ -669,12 +657,12 @@
       this.lastHoverCardMid = null;
       this.listeners = new Set();
     }
-
+  
     onUpdate(fn) {
       this.listeners.add(fn);
       return () => this.listeners.delete(fn);
     }
-
+  
     _emit(kind) {
       for (const fn of this.listeners) {
         try {
@@ -684,12 +672,12 @@
         }
       }
     }
-
+  
     ingestRepliesPayload(json) {
       const data = json?.data;
       if (!data || typeof data !== 'object') return false;
       let count = 0;
-
+  
       const visit = (item) => {
         if (!item || typeof item !== 'object') return;
         const loc = normalizeLocation(item.reply_control?.location);
@@ -697,7 +685,7 @@
         const mid = item.mid ? String(item.mid) : '';
         const msg = normCommentText(item.content?.message);
         const timeDesc = (item.reply_control?.time_desc || '').trim();
-
+  
         if (loc) {
           if (rpid) this.replyById.set(rpid, loc);
           if (mid && msg) this.replyByMidText.set(`${mid}|${msg}`, loc);
@@ -708,7 +696,7 @@
           for (const sub of item.replies) visit(sub);
         }
       };
-
+  
       const lists = [data.replies, data.top_replies, data.hots];
       if (data.top?.upper) lists.push([data.top.upper]);
       if (data.root) lists.push([data.root]);
@@ -717,11 +705,11 @@
           for (const item of list) visit(item);
         }
       }
-
+  
       if (count > 0) this._emit('reply');
       return count > 0;
     }
-
+  
     lookupReplyLocation({ rpid, mid, text, timeText }) {
       if (rpid && this.replyById.has(String(rpid))) {
         return this.replyById.get(String(rpid));
@@ -739,21 +727,21 @@
       }
       return '';
     }
-
+  
     recordVideoLocation(bvid, rawLocation) {
       const loc = normalizeLocation(rawLocation);
       if (!bvid || !loc) return;
       this.videoLocations.set(bvid, loc);
       sharedCache.set(`vid:${bvid}`, loc, TTL_VIDEO_IP);
     }
-
+  
     getVideoLocation(bvid) {
       if (!bvid) return '';
       if (this.videoLocations.has(bvid)) return this.videoLocations.get(bvid);
       const c = sharedCache.get(`vid:${bvid}`);
       return typeof c === 'string' ? c : '';
     }
-
+  
     ingestVideoPayload(url, json) {
       const data = json?.data;
       if (!data) return false;
@@ -781,12 +769,12 @@
       if (updated) this._emit('video');
       return updated;
     }
-
+  
     ingestDynamicPayload(json) {
       const data = json?.data;
       if (!data) return false;
       let updated = false;
-
+  
       const visitDyn = (item) => {
         if (!item || typeof item !== 'object') return;
         const id = item.id_str ? String(item.id_str) : '';
@@ -798,7 +786,7 @@
           extractBvid(major?.opus?.jump_url) ||
           null;
         const pubLoc = normalizeLocation(auth?.pub_location_text);
-
+  
         if (id) {
           this.dynamics.set(id, {
             id,
@@ -814,16 +802,16 @@
         }
         if (item.orig) visitDyn(item.orig);
       };
-
+  
       if (Array.isArray(data.items)) {
         for (const it of data.items) visitDyn(it);
       }
       if (data.item) visitDyn(data.item);
-
+  
       if (updated) this._emit('dynamic');
       return updated;
     }
-
+  
     ingestUrlAndJson(url, json) {
       if (!url || !json || typeof json !== 'object') return;
       if (url.includes('/x/v2/reply/')) {
@@ -838,7 +826,7 @@
         this.ingestDynamicPayload(json);
       }
     }
-
+  
     trackRequestUrl(url) {
       if (typeof url !== 'string') return;
       if (url.includes('/x/web-interface/card')) {
@@ -849,11 +837,10 @@
         }
       }
     }
-  }
-  const passiveStore = new PassiveStore();
-
+  }const passiveStore = new PassiveStore();
+  
   let interceptorInstalled = false;
-
+  
   function shouldInspectUrl(url) {
     if (typeof url !== 'string') return false;
     return (
@@ -865,14 +852,13 @@
       url.includes('/x/web-interface/card')
     );
   }
-
+  
   /**
    * Hook fetch and XMLHttpRequest on `pageWindow` at `document-start`.
-   */
-  function installInterceptor() {
+   */function installInterceptor() {
     if (interceptorInstalled || !pageWindow) return;
     interceptorInstalled = true;
-
+  
     // Hook fetch
     const origFetch = pageWindow.fetch;
     if (typeof origFetch === 'function') {
@@ -895,7 +881,7 @@
         return p;
       };
     }
-
+  
     // Hook XMLHttpRequest
     const XHR = pageWindow.XMLHttpRequest;
     if (XHR && XHR.prototype) {
@@ -2004,19 +1990,15 @@
    * - Video Publish IP (视频投稿时的发布 IP 属地): app.bilibili.com/x/v2/view (no access_key needed)
    * - Dynamic Publish IP (动态/图文发布时的 IP 属地): api.bilibili.com/x/v2/dynamic/dyn/space & gRPC DynDetail
    * - TV QR Login for access_key acquisition
-   */
-  const APP_KEY_PINK = '1d8b6e7d45233436';
-  const APP_SEC_PINK = '560c52ccd288fed045859ed18bffd973';
-  const APP_KEY_LOGIN = '783bbb7264451d82';
-  const APP_SEC_LOGIN = '2653583c8873dea268ab9386918b1d65';
-
+   */const APP_KEY_PINK = '1d8b6e7d45233436';const APP_SEC_PINK = '560c52ccd288fed045859ed18bffd973';const APP_KEY_LOGIN = '783bbb7264451d82';const APP_SEC_LOGIN = '2653583c8873dea268ab9386918b1d65';
+  
   const APP_UA =
     'Mozilla/5.0 BiliDroid/9.22.0 (bbcallen@gmail.com) os/android model/Pixel 7 mobi_app/android build/9220300 channel/bili innerVer/9220310 osVer/14 network/2';
-
+  
   const BUVID_CACHE_KEY = 'bili_ip_buvid_v1';
   const BUVID_RE = /^XY[0-9A-F]{35}$/;
   let cachedBuvid = '';
-
+  
   function randomHex(length) {
     const byteCount = Math.ceil(length / 2);
     let hex = '';
@@ -2033,21 +2015,19 @@
     }
     return hex.slice(0, length);
   }
-
+  
   /**
    * Generate a 37-char Bilibili Android `XY` buvid matching official checksum positions.
    * @returns {string}
-   */
-  function generateBuvid() {
+   */function generateBuvid() {
     const hash = md5(`${randomHex(32)}|${Date.now()}`).toUpperCase();
     return `XY${hash[2]}${hash[12]}${hash[22]}${hash}`;
   }
-
+  
   /**
    * Return a persisted per-install Android `XY` buvid, generating and caching one on first use.
    * @returns {string}
-   */
-  function getOrCreateBuvid() {
+   */function getOrCreateBuvid() {
     if (BUVID_RE.test(cachedBuvid)) {
       return cachedBuvid;
     }
@@ -2061,16 +2041,15 @@
     gmSet(BUVID_CACHE_KEY, next);
     return next;
   }
-
+  
   /**
    * Generate a per-request `x-bili-trace-id` header (`32hex:16hex:0:0`).
    * @returns {string}
-   */
-  function generateBiliTraceId() {
+   */function generateBiliTraceId() {
     const tsHex = Math.floor(Date.now() / 1000).toString(16).padStart(8, '0').slice(-8);
     return `${randomHex(24)}${tsHex}:${randomHex(8)}${tsHex}:0:0`;
   }
-
+  
   function parseJsonSafe(text) {
     try {
       return JSON.parse(text);
@@ -2078,19 +2057,18 @@
       return null;
     }
   }
-
+  
   function getAppSecForKey(appkey) {
     if (appkey === APP_KEY_LOGIN) return APP_SEC_LOGIN;
     if (appkey === '4409e2ce8ffd12b8') return '59b43e04ad6965f34319062b478f83dd';
     return APP_SEC_PINK;
   }
-
+  
   /**
    * Extract Home IP from `app.bilibili.com/x/v2/space` response JSON.
    * @param {Record<string, any>} data
    * @returns {string}
-   */
-  function parseSpaceTagLocation(data) {
+   */function parseSpaceTagLocation(data) {
     const card = data?.data?.card;
     if (!card) return '';
     const tags = [
@@ -2105,14 +2083,13 @@
     }
     return '';
   }
-
+  
   /**
    * Synchronously check whether Home IP is already resolved in cache or auth is absent.
    * Returns `null` when an async `fetchHomeIp` call is needed.
    * @param {string | number} mid
    * @returns {{ status: string, location: string } | null}
-   */
-  function getCachedHomeIp(mid) {
+   */function getCachedHomeIp(mid) {
     const midStr = String(mid || '').trim();
     if (!midStr || !/^\d+$/.test(midStr)) {
       return null;
@@ -2124,41 +2101,40 @@
     const cached = sharedCache.get(`home:${midStr}`);
     return cached && typeof cached === 'object' ? cached : null;
   }
-
+  
   /**
    * Fetch a user's Home IP (账号近期常用 IP 属地).
    * Returns `{ status: 'ok' | 'no_auth' | 'auth_invalid' | 'empty' | 'error', location: string, message?: string }`.
    * NEVER falls back to Publish IP so the two concepts are never conflated.
    * @param {string | number} mid
    * @returns {Promise<{ status: string, location: string, message?: string }>}
-   */
-  async function fetchHomeIp(mid) {
+   */async function fetchHomeIp(mid) {
     const midStr = String(mid || '').trim();
     if (!midStr || !/^\d+$/.test(midStr)) {
       return { status: 'error', location: '' };
     }
-
+  
     const settings = getSettings();
     const accessKey = (settings.accessKey || '').trim();
     if (!accessKey) {
       return { status: 'no_auth', location: '' };
     }
-
+  
     const cacheKey = `home:${midStr}`;
     const cached = sharedCache.get(cacheKey);
     if (cached && typeof cached === 'object') {
       return cached;
     }
-
+  
     return apiQueue.run(cacheKey, async () => {
       const again = sharedCache.get(cacheKey);
       if (again && typeof again === 'object') return again;
-
+  
       const appkeysToTry = [
         [APP_KEY_PINK, APP_SEC_PINK],
         [settings.accessKeyAppKey || APP_KEY_LOGIN, getAppSecForKey(settings.accessKeyAppKey || APP_KEY_LOGIN)],
       ];
-
+  
       for (let idx = 0; idx < appkeysToTry.length; idx++) {
         const [ak, asec] = appkeysToTry[idx];
         const qs = appSign(
@@ -2177,7 +2153,7 @@
           ak,
           asec
         );
-
+  
         let res;
         try {
           res = await gmRequest({
@@ -2189,29 +2165,29 @@
         } catch (err) {
           return { status: 'error', location: '', message: err.message };
         }
-
+  
         const json = parseJsonSafe(res.responseText);
         if (!json) {
           return { status: 'error', location: '' };
         }
-
+  
         if (json.code === -412 || json.code === -799 || res.status === 412) {
           apiQueue.triggerBackoff(15000);
           return { status: 'error', location: '', message: `rate limited (${json.code})` };
         }
-
+  
         if (json.code === -663 && idx === 0) {
           continue;
         }
-
+  
         if (json.code === -101 || json.code === -663) {
           return { status: 'auth_invalid', location: '', message: json.message || String(json.code) };
         }
-
+  
         if (json.code !== 0) {
           return { status: 'error', location: '', message: json.message || String(json.code) };
         }
-
+  
         const loc = parseSpaceTagLocation(json);
         const out = loc
           ? { status: 'ok', location: loc }
@@ -2219,31 +2195,30 @@
         sharedCache.set(cacheKey, out, TTL_HOME_IP);
         return out;
       }
-
+  
       return { status: 'auth_invalid', location: '' };
     });
   }
-
+  
   /**
    * Fetch a video's Publish IP (`pub_location`) using `app.bilibili.com/x/v2/view`.
    * Does NOT require access_key or Cookie.
    * @param {{ bvid?: string, aid?: string | number }} idObj
    * @returns {Promise<string>}
-   */
-  async function fetchVideoPublishIp(idObj) {
+   */async function fetchVideoPublishIp(idObj) {
     const bvid = idObj?.bvid ? String(idObj.bvid).trim() : '';
     const aid = idObj?.aid ? String(idObj.aid).trim() : '';
     const idKey = bvid || (aid ? `av${aid}` : '');
     if (!idKey) return '';
-
+  
     const cacheKey = `vid:${idKey}`;
     const cached = sharedCache.get(cacheKey);
     if (typeof cached === 'string') return cached;
-
+  
     return apiQueue.run(cacheKey, async () => {
       const again = sharedCache.get(cacheKey);
       if (typeof again === 'string') return again;
-
+  
       const params = {
         build: 9220300,
         mobi_app: 'android',
@@ -2252,7 +2227,7 @@
       };
       if (bvid) params.bvid = bvid;
       else params.aid = aid;
-
+  
       const qs = appSign(params, APP_KEY_PINK, APP_SEC_PINK);
       try {
         const res = await gmRequest({
@@ -2276,13 +2251,12 @@
       }
     });
   }
-
+  
   /**
    * Fetch Opus/Dynamic detail via web-dynamic API (used on SSR Opus pages where no XHR fires).
    * @param {string} opusId
    * @returns {Promise<{ mid: string, pubLocationText: string, bvid: string | null } | null>}
-   */
-  async function fetchOpusDetail(opusId) {
+   */async function fetchOpusDetail(opusId) {
     const idStr = String(opusId || '').trim();
     if (!idStr) return null;
     const cacheKey = `opus:${idStr}`;
@@ -2290,7 +2264,7 @@
     if (cached && typeof cached === 'object') {
       return { ...cached, pubLocationText: normalizeLocation(cached.pubLocationText) };
     }
-
+  
     return apiQueue.run(cacheKey, async () => {
       const again = sharedCache.get(cacheKey);
       if (again && typeof again === 'object') {
@@ -2323,7 +2297,43 @@
       }
     });
   }
-
+  
+  /**
+   * Fetch article author Publish IP via `api.bilibili.com/x/article/viewinfo` (uses web login cookies, no access_key required).
+   * Works for classic `/read/cv<id>` and Opus articles (`__INITIAL_STATE__.detail.basic.article_type === 0`).
+   * @param {string | number} cvId
+   * @returns {Promise<string>}
+   */async function fetchArticlePublishIp(cvId) {
+    const idStr = String(cvId || '').trim();
+    if (!idStr || !/^\d+$/.test(idStr)) return '';
+    const cacheKey = `articleip:${idStr}`;
+    const cached = sharedCache.get(cacheKey);
+    if (typeof cached === 'string') return normalizeLocation(cached);
+  
+    return apiQueue.run(cacheKey, async () => {
+      const again = sharedCache.get(cacheKey);
+      if (typeof again === 'string') return normalizeLocation(again);
+      try {
+        const res = await gmRequest({
+          method: 'GET',
+          url: `https://api.bilibili.com/x/article/viewinfo?id=${encodeURIComponent(idStr)}`,
+          headers: {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+            'Referer': `https://www.bilibili.com/read/cv${idStr}`,
+          },
+          anonymous: false,
+        });
+        const json = parseJsonSafe(res.responseText);
+        if (!json || json.code !== 0) return '';
+        const loc = normalizeLocation(json.data?.location);
+        sharedCache.set(cacheKey, loc, loc ? TTL_DYN_IP : 5 * 60 * 1000);
+        return loc;
+      } catch {
+        return '';
+      }
+    });
+  }
+  
   /**
    * Fetch dynamic Publish IP via `api.bilibili.com/x/v2/dynamic/dyn/space` (requires access_key).
    * Caches all returned dynamics for `hostMid` in one batch.
@@ -2337,24 +2347,23 @@
       if (clean) out[k] = clean;
     }
     return out;
-  }
-  async function fetchDynamicSpacePublishIps(hostMid) {
+  }async function fetchDynamicSpacePublishIps(hostMid) {
     const midStr = String(hostMid || '').trim();
     const accessKey = (getSettings().accessKey || '').trim();
     if (!midStr || !accessKey) return {};
-
+  
     const batchKey = `dynspace:${midStr}`;
     const cachedBatch = sharedCache.get(batchKey);
     if (cachedBatch && typeof cachedBatch === 'object') {
       return normalizeBatchMap(cachedBatch);
     }
-
+  
     return apiQueue.run(batchKey, async () => {
       const again = sharedCache.get(batchKey);
       if (again && typeof again === 'object') {
         return normalizeBatchMap(again);
       }
-
+  
       const qs = appSign(
         {
           access_key: accessKey,
@@ -2368,7 +2377,7 @@
         APP_KEY_PINK,
         APP_SEC_PINK
       );
-
+  
       try {
         const res = await gmRequest({
           method: 'GET',
@@ -2401,26 +2410,25 @@
       }
     });
   }
-
+  
   /**
    * Fetch single dynamic/opus Publish IP via gRPC `Dynamic/DynDetail` (requires access_key).
    * @param {string} dynId
    * @returns {Promise<string>}
-   */
-  async function fetchDynamicDetailGrpc(dynId) {
+   */async function fetchDynamicDetailGrpc(dynId) {
     const idStr = String(dynId || '').trim();
     if (!idStr) return '';
     const cacheKey = `dyn:${idStr}`;
     const cached = sharedCache.get(cacheKey);
     if (typeof cached === 'string') return normalizeLocation(cached);
-
+  
     const accessKey = (getSettings().accessKey || '').trim();
     if (!accessKey) return '';
-
+  
     return apiQueue.run(`grpc:${cacheKey}`, async () => {
       const again = sharedCache.get(cacheKey);
       if (typeof again === 'string') return normalizeLocation(again);
-
+  
       const buvid = getOrCreateBuvid();
       const metadataBin = new Uint8Array([
         ...pbStr(1, accessKey),
@@ -2448,10 +2456,10 @@
         ...pbStr(1, new Uint8Array([...pbStr(1, 'zh'), ...pbStr(3, 'CN')])),
         ...pbStr(2, new Uint8Array([...pbStr(1, 'zh'), ...pbStr(3, 'CN')])),
       ]);
-
+  
       const reqPb = new Uint8Array([...pbStr(2, idStr), ...pbInt(6, 8)]);
       const body = grpcFrame(reqPb);
-
+  
       try {
         const res = await gmRequest({
           method: 'POST',
@@ -2479,7 +2487,7 @@
           responseType: 'arraybuffer',
           anonymous: true,
         });
-
+  
         if (!res.response) return '';
         const rawLoc = extractDynDetailLocationFromGrpc(res.response);
         const loc = normalizeLocation(rawLoc);
@@ -2490,13 +2498,12 @@
       }
     });
   }
-
+  
   /**
    * Generate a TV/App QR login session to obtain an access_key.
    * Uses APP_KEY_LOGIN (783bbb7264451d82) per docs/login/login_action/QR.md.
    * @returns {Promise<{ url: string, authCode: string }>}
-   */
-  async function tvQrGenerate() {
+   */async function tvQrGenerate() {
     const qs = appSign(
       {
         local_id: '0',
@@ -2521,13 +2528,12 @@
     }
     return { url: json.data.url, authCode: json.data.auth_code };
   }
-
+  
   /**
    * Poll TV QR login status.
    * @param {string} authCode
    * @returns {Promise<{ status: 'waiting' | 'scanned' | 'expired' | 'success' | 'error', accessKey?: string, mid?: number, message?: string }>}
-   */
-  async function tvQrPoll(authCode) {
+   */async function tvQrPoll(authCode) {
     const qs = appSign(
       {
         auth_code: authCode,
@@ -2565,13 +2571,12 @@
     if (json.code === 86038) return { status: 'expired', message: json.message };
     return { status: 'error', message: json.message || String(json.code) };
   }
-
+  
   /**
    * Verify whether an access_key is accepted by `app.bilibili.com/x/v2/space`.
    * @param {string} accessKey
    * @returns {Promise<{ ok: boolean, location: string, message: string }>}
-   */
-  async function verifyAccessKey(accessKey) {
+   */async function verifyAccessKey(accessKey) {
     const key = (accessKey || '').trim();
     if (!key) return { ok: false, location: '', message: 'access_key 为空' };
     const qs = appSign(
@@ -2614,28 +2619,26 @@
    * Shadow-DOM-isolated Settings & TV QR Authorization Modal.
    * Adapts to Bilibili light/dark theme, uses native Bilibili #00aeec toggle switches,
    * and keeps the QR canvas crisp on a high-contrast white padded card.
-   */
-
+   */
   const MODAL_HOST_ID = 'bili-ip-settings-modal-host';
-
+  
   /**
    * Parse a CSS hex or rgb()/rgba() color string into relative luminance (0..255).
    * Returns `null` when empty, unparseable, or effectively transparent (`alpha <= 0.01`).
    * @param {string | null | undefined} colorStr
    * @returns {number | null}
-   */
-  function parseColorLuminance(colorStr) {
+   */function parseColorLuminance(colorStr) {
     if (typeof colorStr !== 'string') return null;
     const s = colorStr.trim().toLowerCase();
     if (!s || s === 'transparent' || s === 'none' || s === 'inherit' || s === 'initial') {
       return null;
     }
-
+  
     let r;
     let g;
     let b;
     let a = 1;
-
+  
     if (s.startsWith('#')) {
       const hex = s.slice(1);
       if (hex.length === 3 || hex.length === 4) {
@@ -2663,13 +2666,12 @@
         a = m[4].endsWith('%') ? parseFloat(m[4]) / 100 : Number(m[4]);
       }
     }
-
+  
     if (![r, g, b, a].every(Number.isFinite) || a <= 0.01) {
       return null;
     }
     return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  }
-  function isBiliDarkTheme() {
+  }function isBiliDarkTheme() {
     const html = typeof document !== 'undefined' ? document.documentElement : null;
     if (html) {
       if (
@@ -2682,7 +2684,7 @@
       if (html.getAttribute('data-theme') === 'light') {
         return false;
       }
-
+  
       try {
         const bg1Lum = parseColorLuminance(getComputedStyle(html).getPropertyValue('--bg1'));
         if (bg1Lum !== null) return bg1Lum < 128;
@@ -2690,7 +2692,7 @@
         // ignore
       }
     }
-
+  
     if (typeof document !== 'undefined') {
       for (const el of [document.body, document.documentElement]) {
         if (!el) continue;
@@ -2701,16 +2703,16 @@
           // ignore
         }
       }
-
+  
       const cm = (document.cookie || '').match(/(?:^|;\s*)theme_style=(dark|light)\b/i);
       if (cm) return cm[1].toLowerCase() === 'dark';
     }
-
+  
     return Boolean(
       typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches
     );
   }
-
+  
   const MODAL_CSS = `
   :host {
     all: initial;
@@ -2958,35 +2960,33 @@
     color: var(--text3);
   }
   `;
-
+  
   let pollTimer = null;
-
+  
   function stopPolling() {
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
     }
-  }
-  function closeSettingsModal() {
+  }function closeSettingsModal() {
     stopPolling();
     const host = document.getElementById(MODAL_HOST_ID);
     if (host) host.remove();
   }
-
+  
   /**
    * Open the Settings & QR Auth Modal.
    * @param {{ onChanged?: () => void }} [opts]
-   */
-  function openSettingsModal(opts = {}) {
+   */function openSettingsModal(opts = {}) {
     closeSettingsModal();
     const host = document.createElement('div');
     host.id = MODAL_HOST_ID;
     const shadow = host.attachShadow({ mode: 'open' });
-
+  
     const style = document.createElement('style');
     style.textContent = MODAL_CSS;
     shadow.appendChild(style);
-
+  
     const backdrop = document.createElement('div');
     backdrop.className = 'backdrop';
     backdrop.setAttribute('data-theme', isBiliDarkTheme() ? 'dark' : 'light');
@@ -2994,13 +2994,13 @@
     panel.className = 'panel';
     backdrop.appendChild(panel);
     shadow.appendChild(backdrop);
-
+  
     backdrop.addEventListener('click', (e) => {
       if (e.target === backdrop) closeSettingsModal();
     });
-
+  
     const s = getSettings();
-
+  
     // Header
     const header = document.createElement('div');
     header.className = 'header';
@@ -3035,7 +3035,7 @@
     closeBtn.addEventListener('click', closeSettingsModal);
     header.append(titleWrap, closeBtn);
     panel.appendChild(header);
-
+  
     // Auth section
     const authSec = document.createElement('div');
     authSec.className = 'section';
@@ -3044,7 +3044,7 @@
     authTitle.textContent = '授权配置（access_key）';
     const authBox = document.createElement('div');
     authBox.className = 'auth-box';
-
+  
     const statusLine = document.createElement('div');
     statusLine.className = 'auth-status';
     const updateStatusLine = () => {
@@ -3054,28 +3054,28 @@
         : '当前状态：未配置（评论、视频属地可直接显示；个人主页、名片卡及图文动态属地需扫码授权）';
     };
     updateStatusLine();
-
+  
     const inputRow = document.createElement('div');
     inputRow.className = 'row';
     const keyInput = document.createElement('input');
     keyInput.type = 'text';
     keyInput.placeholder = '粘贴 access_key 或点击下方扫码获取';
     keyInput.value = s.accessKey || '';
-
+  
     const saveBtn = document.createElement('button');
     saveBtn.className = 'btn';
     saveBtn.textContent = '保存';
-
+  
     const verifyBtn = document.createElement('button');
     verifyBtn.className = 'btn';
     verifyBtn.textContent = '验证';
-
+  
     const clearAuthBtn = document.createElement('button');
     clearAuthBtn.className = 'btn';
     clearAuthBtn.textContent = '清除';
-
+  
     inputRow.append(keyInput, saveBtn, verifyBtn, clearAuthBtn);
-
+  
     const actionRow = document.createElement('div');
     actionRow.className = 'row';
     actionRow.style.marginTop = '10px';
@@ -3083,10 +3083,10 @@
     qrBtn.className = 'btn btn-primary';
     qrBtn.textContent = '扫码获取 access_key（B站 APP 扫码）';
     actionRow.appendChild(qrBtn);
-
+  
     const msgLine = document.createElement('div');
     msgLine.className = 'msg-line';
-
+  
     const qrWrap = document.createElement('div');
     qrWrap.className = 'qr-wrap';
     qrWrap.style.display = 'none';
@@ -3094,18 +3094,18 @@
     const qrMsg = document.createElement('div');
     qrMsg.className = 'qr-msg';
     qrWrap.append(qrCanvas, qrMsg);
-
+  
     authBox.append(statusLine, inputRow, actionRow, qrWrap, msgLine);
     authSec.append(authTitle, authBox);
     panel.appendChild(authSec);
-
+  
     saveBtn.addEventListener('click', () => {
       saveSettings({ accessKey: keyInput.value.trim() });
       updateStatusLine();
       msgLine.textContent = '已保存 access_key';
       if (opts.onChanged) opts.onChanged();
     });
-
+  
     clearAuthBtn.addEventListener('click', () => {
       keyInput.value = '';
       saveSettings({ accessKey: '' });
@@ -3113,7 +3113,7 @@
       msgLine.textContent = '已清除 access_key';
       if (opts.onChanged) opts.onChanged();
     });
-
+  
     verifyBtn.addEventListener('click', async () => {
       const val = keyInput.value.trim();
       msgLine.textContent = '正在验证...';
@@ -3125,7 +3125,7 @@
         if (opts.onChanged) opts.onChanged();
       }
     });
-
+  
     qrBtn.addEventListener('click', async () => {
       stopPolling();
       qrWrap.style.display = 'flex';
@@ -3165,7 +3165,7 @@
         qrMsg.textContent = `二维码申请失败：${err.message}`;
       }
     });
-
+  
     // Toggles section
     const togSec = document.createElement('div');
     togSec.className = 'section';
@@ -3174,7 +3174,7 @@
     togTitle.textContent = '组件显示开关';
     const togList = document.createElement('div');
     togList.className = 'toggle-list';
-
+  
     const toggles = [
       ['enableSpace', '个人主页'],
       ['enableHoverCard', '用户名片悬浮卡'],
@@ -3182,13 +3182,13 @@
       ['enableComments', '评论区'],
       ['enableDynamic', '动态与专栏'],
     ];
-
+  
     for (const [key, labelText] of toggles) {
       const lbl = document.createElement('label');
       lbl.className = 'toggle-item';
       const span = document.createElement('span');
       span.textContent = labelText;
-
+  
       const sw = document.createElement('span');
       sw.className = 'switch';
       const cb = document.createElement('input');
@@ -3201,13 +3201,13 @@
       const slider = document.createElement('span');
       slider.className = 'slider';
       sw.append(cb, slider);
-
+  
       lbl.append(span, sw);
       togList.appendChild(lbl);
     }
     togSec.append(togTitle, togList);
     panel.appendChild(togSec);
-
+  
     // Footer
     const footer = document.createElement('div');
     footer.className = 'footer';
@@ -3223,7 +3223,7 @@
     ver.textContent = 'Bili IP v1.3.7';
     footer.append(cacheBtn, ver);
     panel.appendChild(footer);
-
+  
     (document.body || document.documentElement).appendChild(host);
   }
 
@@ -3231,10 +3231,9 @@
   /**
    * Native Bilibili-styled plain-text DOM badge factory and idempotent upsert helper.
    * Internally tracks `kind` (`'home' | 'publish' | 'auth'`) while rendering App-aligned `IP属地：<region>` text.
-   */
-
+   */
   const SVG_NS = 'http://www.w3.org/2000/svg';
-
+  
   function createIpBoxIcon() {
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('class', 'bili-ip-card__icon');
@@ -3242,7 +3241,7 @@
     svg.setAttribute('width', '16');
     svg.setAttribute('height', '12.5');
     svg.setAttribute('aria-hidden', 'true');
-
+  
     const rect = document.createElementNS(SVG_NS, 'rect');
     rect.setAttribute('x', '0.75');
     rect.setAttribute('y', '0.75');
@@ -3252,14 +3251,14 @@
     rect.setAttribute('fill', 'none');
     rect.setAttribute('stroke', 'currentColor');
     rect.setAttribute('stroke-width', '1.2');
-
+  
     const lineI = document.createElementNS(SVG_NS, 'path');
     lineI.setAttribute('d', 'M5.4 4.1V9.9');
     lineI.setAttribute('fill', 'none');
     lineI.setAttribute('stroke', 'currentColor');
     lineI.setAttribute('stroke-width', '1.35');
     lineI.setAttribute('stroke-linecap', 'round');
-
+  
     const lineP = document.createElementNS(SVG_NS, 'path');
     lineP.setAttribute('d', 'M8.6 9.9V4.1H11.1C12.2 4.1 12.9 4.75 12.9 5.75C12.9 6.75 12.2 7.4 11.1 7.4H8.6');
     lineP.setAttribute('fill', 'none');
@@ -3267,11 +3266,11 @@
     lineP.setAttribute('stroke-width', '1.35');
     lineP.setAttribute('stroke-linecap', 'round');
     lineP.setAttribute('stroke-linejoin', 'round');
-
+  
     svg.append(rect, lineI, lineP);
     return svg;
   }
-
+  
   function createUidBoxIcon() {
     const svg = document.createElementNS(SVG_NS, 'svg');
     svg.setAttribute('class', 'bili-ip-card__icon');
@@ -3279,7 +3278,7 @@
     svg.setAttribute('width', '16');
     svg.setAttribute('height', '12.5');
     svg.setAttribute('aria-hidden', 'true');
-
+  
     const rect = document.createElementNS(SVG_NS, 'rect');
     rect.setAttribute('x', '0.75');
     rect.setAttribute('y', '0.75');
@@ -3289,7 +3288,7 @@
     rect.setAttribute('fill', 'none');
     rect.setAttribute('stroke', 'currentColor');
     rect.setAttribute('stroke-width', '1.2');
-
+  
     const pathU = document.createElementNS(SVG_NS, 'path');
     pathU.setAttribute('d', 'M3.3 4.5V7.7C3.3 8.8 3.95 9.5 4.9 9.5C5.85 9.5 6.5 8.8 6.5 7.7V4.5');
     pathU.setAttribute('fill', 'none');
@@ -3297,14 +3296,14 @@
     pathU.setAttribute('stroke-width', '1.15');
     pathU.setAttribute('stroke-linecap', 'round');
     pathU.setAttribute('stroke-linejoin', 'round');
-
+  
     const pathI = document.createElementNS(SVG_NS, 'path');
     pathI.setAttribute('d', 'M8.9 4.5V9.5');
     pathI.setAttribute('fill', 'none');
     pathI.setAttribute('stroke', 'currentColor');
     pathI.setAttribute('stroke-width', '1.15');
     pathI.setAttribute('stroke-linecap', 'round');
-
+  
     const pathD = document.createElementNS(SVG_NS, 'path');
     pathD.setAttribute('d', 'M11.2 4.5V9.5H12.9C14.15 9.5 14.9 8.55 14.9 7.0C14.9 5.45 14.15 4.5 12.9 4.5H11.2Z');
     pathD.setAttribute('fill', 'none');
@@ -3312,11 +3311,11 @@
     pathD.setAttribute('stroke-width', '1.15');
     pathD.setAttribute('stroke-linecap', 'round');
     pathD.setAttribute('stroke-linejoin', 'round');
-
+  
     svg.append(rect, pathU, pathI, pathD);
     return svg;
   }
-
+  
   /**
    * Create a native-looking IP location element (`IP属地：XX`), or unified hover-card
    * metadata container with frameless `[IP]` and `[UID]` rows (`surface === 'card-row'`).
@@ -3329,8 +3328,7 @@
    *   onClick?: (e: MouseEvent) => void,
    * }} opts
    * @returns {HTMLElement}
-   */
-  function createIpBadge({
+   */function createIpBadge({
     kind,
     location = '',
     mid = '',
@@ -3342,15 +3340,15 @@
       const wrap = document.createElement('div');
       wrap.className = 'bili-ip-card-meta';
       wrap.setAttribute('data-bili-ip-state', `${kind}|${location}|${mid}`);
-
+  
       const ipRow = document.createElement('span');
       ipRow.className = `bili-ip-badge bili-ip-badge--${kind} bili-ip-badge--card-row`;
       ipRow.setAttribute('data-bili-ip-kind', kind);
       ipRow.appendChild(createIpBoxIcon());
-
+  
       const textEl = document.createElement('span');
       textEl.className = 'bili-ip-card__text';
-
+  
       if (kind === 'loading') {
         textEl.textContent = 'IP属地：';
         const skel = document.createElement('span');
@@ -3373,7 +3371,7 @@
         ipRow.appendChild(textEl);
         ipRow.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
       }
-
+  
       if (typeof onClick === 'function') {
         ipRow.addEventListener('click', (e) => {
           e.preventDefault();
@@ -3381,9 +3379,9 @@
           onClick(e);
         });
       }
-
+  
       wrap.appendChild(ipRow);
-
+  
       if (mid) {
         const uidRow = document.createElement('span');
         uidRow.className = 'bili-ip-card-uid';
@@ -3394,7 +3392,7 @@
         uidText.className = 'bili-ip-card-uid__text';
         uidText.textContent = String(mid);
         uidRow.appendChild(uidText);
-
+  
         let copiedTimer = null;
         uidRow.addEventListener('click', (e) => {
           e.preventDefault();
@@ -3415,13 +3413,13 @@
             copied?.remove();
           }, 1200);
         });
-
+  
         wrap.appendChild(uidRow);
       }
-
+  
       return wrap;
     }
-
+  
     const el = document.createElement('span');
     const classes = ['bili-ip-badge', `bili-ip-badge--${kind}`];
     if (surface && surface !== 'inline') {
@@ -3429,7 +3427,7 @@
     }
     el.className = classes.join(' ');
     el.setAttribute('data-bili-ip-kind', kind);
-
+  
     if (surface === 'popover-row') {
       const lbl = document.createElement('span');
       lbl.className = 'bili-ip-popover__label';
@@ -3475,7 +3473,7 @@
       el.textContent = surface === 'card-row' ? 'IP属地：点击扫码授权' : 'IP属地 · 需授权';
       el.title = tooltip || '查看 IP 属地需要扫码授权 access_key，点击配置';
     }
-
+  
     if (typeof onClick === 'function') {
       el.addEventListener('click', (e) => {
         e.preventDefault();
@@ -3483,10 +3481,10 @@
         onClick(e);
       });
     }
-
+  
     return el;
   }
-
+  
   /**
    * Insert or update a badge inside `parent` without creating duplicates.
    * Refuses to mutate DOM while `parent` (or its SSR root `#app`) is hydrating.
@@ -3495,20 +3493,19 @@
    * @param {HTMLElement} badgeEl
    * @param {{ mode?: 'append' | 'after' | 'before', refEl?: Element | null, extraClass?: string }} [opts]
    * @returns {boolean}
-   */
-  function upsertBadge(parent, slotKey, badgeEl, opts = {}) {
+   */function upsertBadge(parent, slotKey, badgeEl, opts = {}) {
     if (!parent || !parent.isConnected) return false;
     if (isHostHydrating(parent)) return false;
     const root = parent.getRootNode && parent.getRootNode();
     if (root && root instanceof ShadowRoot) {
       ensureShadowStyle(root);
     }
-
+  
     badgeEl.setAttribute('data-bili-ip-slot', slotKey);
     if (opts.extraClass) {
       badgeEl.classList.add(opts.extraClass);
     }
-
+  
     if (
       opts.mode === 'after' &&
       !badgeEl.classList.contains('bili-ip-badge--banner') &&
@@ -3526,7 +3523,7 @@
         // ignore style lookup errors
       }
     }
-
+  
     const searchRoot =
       (opts.mode === 'after' || opts.mode === 'before') && parent.parentNode
         ? parent.parentNode
@@ -3551,7 +3548,7 @@
       existing.replaceWith(badgeEl);
       return true;
     }
-
+  
     if (opts.mode === 'after') {
       const ref = opts.refEl || parent;
       if (ref.parentNode) {
@@ -3570,8 +3567,7 @@
       parent.appendChild(badgeEl);
       return true;
     }
-  }
-  function removeBadge(container, slotKey) {
+  }function removeBadge(container, slotKey) {
     if (!container || isHostHydrating(container)) return;
     const existing = container.querySelector(`[data-bili-ip-slot="${slotKey}"]`);
     if (existing) existing.remove();
@@ -4025,16 +4021,58 @@
 
   // --- src/modules/comments.js ---
   /**
-   * Comments module (`bili-comments` Shadow DOM + legacy `.reply-list`).
-   * Displays comment Publish IP (`IP属地：XX`) next to `#pubdate` / `.reply-time`
-   * on top-level comments and sub-replies, matching Bilibili App.
+   * Comments module covering all 3 Bilibili web comment engines:
+   * 1. Lit Web Components (`bili-comments` / `bili-comment-action-buttons-renderer` Shadow DOM hook + scanner)
+   *    — Video, List, Bangumi, Cheese, Topic, Festival, Manga, Live, Space Dynamic, Dynamic/Opus
+   * 2. Legacy `bbComment` (`window.bbComment` `_createListCon` / `_createSubReplyItem` hook)
+   *    — Blackboard activity/topic pages, Blackroom ban pages, legacy dynamic detail
+   * 3. Vue 3 comment lists (`.reply-list` -> `.reply-item` / `.sub-reply-item` / `.list-item`)
+   *    — Newer Blackboard activity pages (via Vue props + passiveStore fallback)
    */
 
   const observedRoots = new WeakSet();
+  const patchedLitPrototypes = new WeakSet();
+  const patchedBbConstructors = new WeakSet();
   const PUB_SLOT = 'comment-pub-ip';
 
-  function getLitDataLocation(rendererEl) {
-    const candidates = [rendererEl?.data, rendererEl?.__data, rendererEl?._data];
+  let commentHooksInstalled = false;
+  let commentHooksActive = true;
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  /**
+   * Inject our unified IP badge HTML into a legacy `bbComment` rendered string
+   * (supports both standard `<span class="reply-time">` and variation `<span class="time">`).
+   * @param {string} html
+   * @param {unknown} rawLocation
+   * @returns {string}
+   */
+  function injectBbCommentLocationHtml(html, rawLocation) {
+    if (typeof html !== 'string' || !html) return html;
+    if (html.includes(`data-bili-ip-slot="${PUB_SLOT}"`)) return html;
+    const loc = normalizeLocation(rawLocation);
+    if (!loc) return html;
+
+    const safeLoc = escapeHtml(loc);
+    const badgeHtml = `<span class="bili-ip-badge bili-ip-badge--publish" data-bili-ip-kind="publish" data-bili-ip-slot="${PUB_SLOT}" title="IP属地：${safeLoc}">IP属地：${safeLoc}</span>`;
+
+    if (/<span class="reply-time">[\s\S]*?<\/span>/.test(html)) {
+      return html.replace(/(<span class="reply-time">[\s\S]*?<\/span>)/, `$1${badgeHtml}`);
+    }
+    if (/<span class="time">[\s\S]*?<\/span>/.test(html)) {
+      return html.replace(/(<span class="time">[\s\S]*?<\/span>)/, `$1${badgeHtml}`);
+    }
+    return html;
+  }
+
+  function getLitDataLocation(el) {
+    const candidates = [el?.data, el?.__data, el?._data];
     for (const d of candidates) {
       const loc = normalizeLocation(d?.reply_control?.location);
       if (loc) return loc;
@@ -4051,6 +4089,162 @@
       text: d.content?.message || '',
       timeText: d.reply_control?.time_desc || '',
     };
+  }
+
+  function getVueReplyLocation(itemEl) {
+    try {
+      const nodes = [itemEl, itemEl?.wrappedJSObject];
+      for (const node of nodes) {
+        if (!node || typeof node !== 'object') continue;
+        const vueEntries = Array.isArray(node.__vue__)
+          ? node.__vue__
+          : node.__vue__
+            ? [node.__vue__]
+            : [];
+        for (const v of vueEntries) {
+          const props = v?.vnode?.props || v?.$props || v?.props;
+          const loc = normalizeLocation(
+            props?.subReply?.reply_control?.location || props?.reply?.reply_control?.location
+          );
+          if (loc) return loc;
+        }
+        const pc = node.__vueParentComponent;
+        if (pc?.props) {
+          const loc = normalizeLocation(
+            pc.props.subReply?.reply_control?.location || pc.props.reply?.reply_control?.location
+          );
+          if (loc) return loc;
+        }
+      }
+    } catch {
+      // ignore cross-realm Vue access errors
+    }
+    return '';
+  }
+
+  function updateLitActionButtons(actionsEl) {
+    const sr = actionsEl?.shadowRoot;
+    if (!sr) return;
+    const pubdate = sr.querySelector('#pubdate');
+    if (!pubdate) return;
+
+    if (!commentHooksActive || !getSettings().enableComments) {
+      removeBadge(sr, PUB_SLOT);
+      return;
+    }
+
+    const loc = getLitDataLocation(actionsEl);
+    if (!loc) {
+      return;
+    }
+    ensureShadowStyle(sr);
+    const badge = createIpBadge({
+      kind: 'publish',
+      location: loc,
+      surface: 'inline',
+      tooltip: `IP属地：${loc}`,
+    });
+    upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after' });
+  }
+
+  function patchLitActionButtonsClass(ctor) {
+    const proto = ctor?.prototype;
+    if (!proto || typeof proto.update !== 'function' || patchedLitPrototypes.has(proto)) {
+      return ctor;
+    }
+    patchedLitPrototypes.add(proto);
+    const origUpdate = proto.update;
+    proto.update = function patchedUpdate(...args) {
+      const res = origUpdate.apply(this, args);
+      try {
+        updateLitActionButtons(this);
+      } catch {
+        // keep host comment component resilient
+      }
+      return res;
+    };
+    return ctor;
+  }
+
+  function patchBbCommentClass(bbCommentCtor) {
+    const proto = bbCommentCtor?.prototype;
+    if (!proto || patchedBbConstructors.has(bbCommentCtor)) return;
+    patchedBbConstructors.add(bbCommentCtor);
+
+    for (const method of ['_createListCon', '_createSubReplyItem']) {
+      const orig = proto[method];
+      if (typeof orig !== 'function') continue;
+      proto[method] = function patchedCreateReply(item, ...rest) {
+        const html = orig.call(this, item, ...rest);
+        if (!commentHooksActive || !getSettings().enableComments) {
+          return html;
+        }
+        try {
+          return injectBbCommentLocationHtml(html, item?.reply_control?.location);
+        } catch {
+          return html;
+        }
+      };
+    }
+  }
+  function setCommentHooksActive(flag) {
+    commentHooksActive = Boolean(flag);
+  }
+  function installCommentHooks() {
+    if (commentHooksInstalled || !pageWindow) return;
+    commentHooksInstalled = true;
+
+    // 1. Hook Lit `bili-comment-action-buttons-renderer`
+    try {
+      const ce = pageWindow.customElements;
+      if (ce && typeof ce.define === 'function') {
+        const existing = typeof ce.get === 'function' ? ce.get('bili-comment-action-buttons-renderer') : null;
+        if (existing) {
+          patchLitActionButtonsClass(existing);
+        } else {
+          const origDefine = ce.define.bind(ce);
+          ce.define = function patchedDefine(name, ctor, options) {
+            if (name === 'bili-comment-action-buttons-renderer' && typeof ctor === 'function') {
+              try {
+                patchLitActionButtonsClass(ctor);
+              } catch {
+                // fallback to unpatched ctor
+              }
+            }
+            return origDefine(name, ctor, options);
+          };
+        }
+      }
+    } catch {
+      // ignore environments with non-configurable customElements
+    }
+
+    // 2. Hook legacy `window.bbComment`
+    try {
+      if (pageWindow.bbComment) {
+        patchBbCommentClass(pageWindow.bbComment);
+      } else {
+        let currentBbComment;
+        Object.defineProperty(pageWindow, 'bbComment', {
+          configurable: true,
+          get() {
+            return currentBbComment;
+          },
+          set(val) {
+            currentBbComment = val;
+            if (val) {
+              try {
+                patchBbCommentClass(val);
+              } catch {
+                // ignore patch error
+              }
+            }
+          },
+        });
+      }
+    } catch {
+      // ignore non-configurable window.bbComment
+    }
   }
 
   function extractRendererDomMeta(rendererEl) {
@@ -4080,7 +4274,7 @@
   function initCommentsModule() {
     let scheduled = false;
 
-    function processCommentRenderer(rendererEl) {
+    function processCommentRenderer(rendererEl, enabled) {
       const sr = rendererEl.shadowRoot;
       if (!sr) return;
       observeRoot(sr);
@@ -4089,74 +4283,89 @@
       if (actions && actions.shadowRoot) {
         observeRoot(actions.shadowRoot);
         const pubdate = actions.shadowRoot.querySelector('#pubdate');
-        if (pubdate) {
-          let loc = getLitDataLocation(rendererEl);
-          if (!loc) {
-            const litMeta = getLitDataMeta(rendererEl);
-            const domMeta = extractRendererDomMeta(rendererEl);
-            loc = passiveStore.lookupReplyLocation({
-              rpid: litMeta.rpid || rendererEl.getAttribute('data-id') || '',
-              mid: litMeta.mid || domMeta.mid,
-              text: litMeta.text || domMeta.text,
-              timeText: litMeta.timeText || domMeta.timeText,
-            });
-          }
-          if (loc) {
-            ensureShadowStyle(actions.shadowRoot);
-            const badge = createIpBadge({
-              kind: 'publish',
-              location: loc,
-              surface: 'inline',
-              tooltip: `IP属地：${loc}`,
-            });
-            upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after' });
-          }
+        if (!pubdate) return;
+        if (!enabled) {
+          removeBadge(actions.shadowRoot, PUB_SLOT);
+          return;
+        }
+        let loc = getLitDataLocation(actions) || getLitDataLocation(rendererEl);
+        if (!loc) {
+          const litMeta = getLitDataMeta(actions).rpid
+            ? getLitDataMeta(actions)
+            : getLitDataMeta(rendererEl);
+          const domMeta = extractRendererDomMeta(rendererEl);
+          loc = passiveStore.lookupReplyLocation({
+            rpid: litMeta.rpid || rendererEl.getAttribute('data-id') || '',
+            mid: litMeta.mid || domMeta.mid,
+            text: litMeta.text || domMeta.text,
+            timeText: litMeta.timeText || domMeta.timeText,
+          });
+        }
+        if (loc) {
+          ensureShadowStyle(actions.shadowRoot);
+          const badge = createIpBadge({
+            kind: 'publish',
+            location: loc,
+            surface: 'inline',
+            tooltip: `IP属地：${loc}`,
+          });
+          upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after' });
         }
       }
     }
 
-    function scanShadowTree(root) {
+    function scanShadowTree(root, enabled) {
       if (!root) return;
       observeRoot(root);
 
       const hosts = root.querySelectorAll('bili-comments');
       for (const h of hosts) {
-        if (h.shadowRoot) scanShadowTree(h.shadowRoot);
+        if (h.shadowRoot) scanShadowTree(h.shadowRoot, enabled);
       }
 
       const threads = root.querySelectorAll('bili-comment-thread-renderer');
       for (const t of threads) {
-        if (t.shadowRoot) scanShadowTree(t.shadowRoot);
+        if (t.shadowRoot) scanShadowTree(t.shadowRoot, enabled);
       }
 
       const repliesBoxes = root.querySelectorAll('bili-comment-replies-renderer');
       for (const rb of repliesBoxes) {
-        if (rb.shadowRoot) scanShadowTree(rb.shadowRoot);
+        if (rb.shadowRoot) scanShadowTree(rb.shadowRoot, enabled);
       }
 
       const renderers = root.querySelectorAll('bili-comment-renderer, bili-comment-reply-renderer');
       for (const r of renderers) {
-        processCommentRenderer(r);
+        processCommentRenderer(r, enabled);
       }
 
-      // Legacy non-shadow comment fallback
-      const legacyItems = root.querySelectorAll('.reply-item, .sub-reply-item');
+      // Legacy bbComment & Vue 3 non-shadow comment lists (`.reply-item`, `.sub-reply-item`, `.list-item`)
+      const legacyItems = root.querySelectorAll('.reply-item, .sub-reply-item, .list-item');
       for (const item of legacyItems) {
-        const rpid = item.getAttribute('data-id') || '';
-        const timeEl = item.querySelector('.reply-time, .sub-reply-time');
+        const timeEl = item.querySelector(
+          '.reply-time, .sub-reply-time, .info > .time, .reply-info > .time, .sub-reply-info > .time'
+        );
         if (!timeEl) continue;
-        const userLink = item.querySelector('.user-name, .sub-user-name');
-        const mid =
-          userLink?.getAttribute('data-user-id') ||
-          extractMidFromUrl(userLink?.getAttribute('href') || '') ||
-          '';
-        const msgEl = item.querySelector('.reply-content, .sub-reply-content');
-        const loc = passiveStore.lookupReplyLocation({
-          rpid,
-          mid,
-          text: msgEl?.textContent || '',
-          timeText: timeEl.textContent || '',
-        });
+        if (!enabled) {
+          removeBadge(item, PUB_SLOT);
+          continue;
+        }
+        let loc = getVueReplyLocation(item);
+        if (!loc) {
+          const rpid = item.getAttribute('data-id') || '';
+          const userLink = item.querySelector('.user-name, .sub-user-name, .user .name');
+          const mid =
+            userLink?.getAttribute('data-user-id') ||
+            userLink?.getAttribute('data-usercard-mid') ||
+            extractMidFromUrl(userLink?.getAttribute('href') || '') ||
+            '';
+          const msgEl = item.querySelector('.reply-content, .sub-reply-content, .text, .text-con');
+          loc = passiveStore.lookupReplyLocation({
+            rpid,
+            mid,
+            text: msgEl?.textContent || '',
+            timeText: timeEl.textContent || '',
+          });
+        }
         if (loc) {
           const badge = createIpBadge({
             kind: 'publish',
@@ -4174,8 +4383,7 @@
       scheduled = true;
       setTimeout(() => {
         scheduled = false;
-        if (!getSettings().enableComments) return;
-        scanShadowTree(document);
+        scanShadowTree(document, !!getSettings().enableComments);
       }, 120);
     }
 
@@ -4191,14 +4399,12 @@
       mo.observe(root, { childList: true, subtree: true });
     }
 
-    // Listen to passive interceptor updates
     passiveStore.onUpdate((kind) => {
       if (kind === 'reply') scheduleScan();
     });
 
     function refresh() {
-      if (!getSettings().enableComments) return;
-      scanShadowTree(document);
+      scanShadowTree(document, !!getSettings().enableComments);
     }
 
     return { refresh };
@@ -4276,7 +4482,7 @@
     });
 
     function refresh() {
-      if (!/^\/(video|list|bangumi\/play)\//.test(location.pathname)) return;
+      if (!/^\/(video|list|bangumi\/play|cheese\/play|festival)\//.test(location.pathname)) return;
       refreshVideoPublishIp();
     }
 
@@ -4288,11 +4494,11 @@
    * Dynamic feed & Opus detail module (`t.bilibili.com/*`, `space.bilibili.com/<uid>/dynamic`, `www.bilibili.com/opus/*`).
    * Displays Publish IP (`IP属地：XX`) next to `.bili-dyn-time` / `.opus-module-author__pub__text`,
    * matching Bilibili App's presentation without adding badges to author names.
-   */
-
+   */
   const DYN_PUB_SLOT = 'dyn-pub-ip';
   const OPUS_PUB_SLOT = 'opus-pub-ip';
-
+  const ARTICLE_PUB_SLOT = 'article-pub-ip';
+  
   function extractPageDetailDynId() {
     if (location.hostname === 't.bilibili.com') {
       const m = location.pathname.match(/^\/(\d+)/);
@@ -4301,7 +4507,7 @@
     const opusMatch = location.pathname.match(/^\/opus\/(\d+)/);
     return opusMatch ? opusMatch[1] : '';
   }
-
+  
   function readVueDataCandidate(el) {
     try {
       const nodes = [el, el?.wrappedJSObject];
@@ -4323,7 +4529,7 @@
     }
     return null;
   }
-
+  
   function extractVueDynMeta(itemEl) {
     const data = readVueDataCandidate(itemEl);
     if (!data) return null;
@@ -4340,8 +4546,7 @@
         extractBvid(major?.opus?.jump_url) ||
         null,
     };
-  }
-  function initDynamicModule() {
+  }function initDynamicModule() {
     const itemObserver =
       typeof IntersectionObserver !== 'undefined'
         ? new IntersectionObserver(
@@ -4356,14 +4561,14 @@
             { rootMargin: '160px' }
           )
         : null;
-
+  
     function findDynMetadata(itemEl) {
       // 1. Check direct video link ONLY outside forwarded .bili-dyn-card-orig
       const ownVideoLink = [...itemEl.querySelectorAll('a[href*="/video/BV"]')].find(
         (a) => !a.closest('.bili-dyn-card-orig')
       );
       const domBvid = extractBvid(ownVideoLink?.getAttribute('href') || '');
-
+  
       // 2. Check opus / dynamic link, data attributes, Vue component state, or page URL
       const dynIdAttr = itemEl.getAttribute('dyn-id') || itemEl.getAttribute('data-id') || '';
       const opusLink = [...itemEl.querySelectorAll('a[href*="/opus/"], a[href*="t.bilibili.com/"]')].find(
@@ -4386,7 +4591,7 @@
           dynId = extractPageDetailDynId();
         }
       }
-
+  
       // 3. Match against passiveStore.dynamics by dynId or (name + pubTime)
       let meta = dynId ? passiveStore.dynamics.get(dynId) : null;
       if (!meta) {
@@ -4406,7 +4611,7 @@
           }
         }
       }
-
+  
       // 4. Author mid (only from outer card header, not .bili-dyn-card-orig)
       const avatarLink = [...itemEl.querySelectorAll('a[href*="space.bilibili.com/"]')].find(
         (a) => !a.closest('.bili-dyn-card-orig')
@@ -4419,7 +4624,7 @@
         vueMeta?.mid ||
         extractMidFromUrl(avatarLink?.getAttribute('href') || '') ||
         spacePathMid;
-
+  
       // For forwarded dynamics, never borrow the inner forwarded video's bvid as outer Publish IP
       const isForward =
         (meta?.type || vueMeta?.type) === 'DYNAMIC_TYPE_FORWARD' ||
@@ -4427,7 +4632,7 @@
       const bvid = isForward
         ? meta?.bvid || vueMeta?.bvid || null
         : meta?.bvid || vueMeta?.bvid || domBvid || null;
-
+  
       return {
         dynId: meta?.id || dynId,
         mid,
@@ -4435,13 +4640,13 @@
         pubLocationText: normalizeLocation(meta?.pubLocationText || vueMeta?.pubLocationText || ''),
       };
     }
-
+  
     async function hydrateDynamicItem(itemEl) {
       const settings = getSettings();
       if (!settings.enableDynamic) return;
       if (!itemEl.isConnected || isHostHydrating(itemEl)) return;
       const { dynId, mid, bvid, pubLocationText } = findDynMetadata(itemEl);
-
+  
       const timeEl = itemEl.querySelector('.bili-dyn-time');
       if (!timeEl) {
         delete itemEl.dataset.biliIpSig;
@@ -4451,11 +4656,11 @@
         delete itemEl.dataset.biliIpSig;
         return;
       }
-
+  
       let pubLoc = normalizeLocation(pubLocationText);
       let resolvedMid = mid;
       let resolvedBvid = bvid;
-
+  
       if (!pubLoc && !resolvedBvid && dynId && !resolvedMid) {
         const detail = await fetchOpusDetail(dynId);
         if (detail) {
@@ -4464,7 +4669,7 @@
           resolvedBvid = detail.bvid || null;
         }
       }
-
+  
       if (!pubLoc && resolvedBvid) {
         pubLoc = passiveStore.getVideoLocation(resolvedBvid) || (await fetchVideoPublishIp({ bvid: resolvedBvid }));
       } else if (!pubLoc && settings.accessKey && dynId) {
@@ -4476,7 +4681,7 @@
           pubLoc = normalizeLocation(await fetchDynamicDetailGrpc(dynId));
         }
       }
-
+  
       pubLoc = normalizeLocation(pubLoc);
       if (!pubLoc || !timeEl.isConnected || isHostHydrating(timeEl)) return;
       upsertBadge(
@@ -4491,20 +4696,77 @@
         { mode: 'after' }
       );
     }
-
+  
+    async function hydrateArticlePage() {
+      const m = location.pathname.match(/^\/read\/cv(\d+)/i);
+      if (!m) return;
+      const cvId = m[1];
+      const settings = getSettings();
+  
+      const detailEl = document.querySelector('.article-detail, .article-read-info');
+      if (!detailEl || isHostHydrating(detailEl)) return;
+      if (!settings.enableDynamic) {
+        removeBadge(detailEl, ARTICLE_PUB_SLOT);
+        delete detailEl.dataset.biliIpPubKey;
+        return;
+      }
+  
+      const publishText = detailEl.querySelector('.publish-text');
+      if (!publishText || isHostHydrating(publishText)) return;
+  
+      if (
+        detailEl.dataset.biliIpPubKey === cvId &&
+        detailEl.querySelector(`[data-bili-ip-slot="${ARTICLE_PUB_SLOT}"]`)
+      ) {
+        return;
+      }
+      detailEl.dataset.biliIpPubKey = cvId;
+  
+      const loc = await fetchArticlePublishIp(cvId);
+      if (!loc) return;
+  
+      const curDetail = document.querySelector('.article-detail, .article-read-info');
+      const curPublishText = curDetail?.querySelector('.publish-text');
+      if (!curDetail || !curPublishText || isHostHydrating(curPublishText)) {
+        delete detailEl.dataset.biliIpPubKey;
+        return;
+      }
+  
+      const ok = upsertBadge(
+        curPublishText,
+        ARTICLE_PUB_SLOT,
+        createIpBadge({
+          kind: 'publish',
+          location: loc,
+          surface: 'inline',
+          tooltip: `IP属地：${loc}`,
+        }),
+        { mode: 'after' }
+      );
+      if (!ok) {
+        delete detailEl.dataset.biliIpPubKey;
+      }
+    }
+  
     async function hydrateOpusPage() {
       const m = location.pathname.match(/^\/opus\/(\d+)/);
       if (!m) return;
       const opusId = m[1];
       const settings = getSettings();
-      if (!settings.enableDynamic) return;
-
+  
       const authEl = document.querySelector('.opus-module-author');
       if (!authEl || isHostHydrating(authEl)) return;
-
-      const pubTextEl = authEl.querySelector('.opus-module-author__pub__text');
+      if (!settings.enableDynamic) {
+        removeBadge(authEl, OPUS_PUB_SLOT);
+        delete authEl.dataset.biliIpPubKey;
+        return;
+      }
+  
+      const pubTextEl =
+        authEl.querySelector('.opus-module-author__pub__text') ||
+        authEl.querySelector('.opus-module-author__pub');
       if (!pubTextEl || isHostHydrating(pubTextEl)) return;
-
+  
       const reqKey = `${opusId}|${settings.accessKey ? 1 : 0}`;
       if (
         authEl.dataset.biliIpPubKey === reqKey &&
@@ -4513,13 +4775,19 @@
         return;
       }
       authEl.dataset.biliIpPubKey = reqKey;
-
+  
       let meta = passiveStore.dynamics.get(opusId);
       if (!meta) {
         meta = await fetchOpusDetail(opusId);
       }
-
+  
       let pubLoc = meta?.pubLocationText || '';
+      if (!pubLoc) {
+        const basic = pageWindow?.__INITIAL_STATE__?.detail?.basic;
+        if (basic?.rid_str && basic.article_type === 0) {
+          pubLoc = await fetchArticlePublishIp(basic.rid_str);
+        }
+      }
       if (!pubLoc && meta?.bvid) {
         pubLoc =
           passiveStore.getVideoLocation(meta.bvid) ||
@@ -4529,14 +4797,16 @@
         pubLoc = await fetchDynamicDetailGrpc(opusId);
       }
       if (!pubLoc) return;
-
+  
       const curAuth = document.querySelector('.opus-module-author');
-      const curPubText = curAuth?.querySelector('.opus-module-author__pub__text');
+      const curPubText =
+        curAuth?.querySelector('.opus-module-author__pub__text') ||
+        curAuth?.querySelector('.opus-module-author__pub');
       if (!curPubText || isHostHydrating(curPubText)) {
         delete authEl.dataset.biliIpPubKey;
         return;
       }
-
+  
       const ok = upsertBadge(
         curPubText,
         OPUS_PUB_SLOT,
@@ -4552,7 +4822,7 @@
         delete authEl.dataset.biliIpPubKey;
       }
     }
-
+  
     function scanDynamicItems() {
       if (!getSettings().enableDynamic) return;
       const items = document.querySelectorAll('.bili-dyn-item');
@@ -4570,20 +4840,20 @@
         else hydrateDynamicItem(item);
       }
     }
-
+  
     passiveStore.onUpdate((kind) => {
       if (kind === 'dynamic' || kind === 'video') {
         scanDynamicItems();
         hydrateOpusPage();
       }
     });
-
+  
     function refresh() {
-      if (!getSettings().enableDynamic) return;
       scanDynamicItems();
       hydrateOpusPage();
+      hydrateArticlePage();
     }
-
+  
     return { refresh };
   }
 
@@ -4595,8 +4865,9 @@
    *   before bootstrapping styles, DOM observers, and IP badge injection.
    */
 
-  // 1. Hook network at document-start before page scripts make initial API calls
+  // 1. Hook network and comment engines at document-start before page scripts make initial API calls
   installInterceptor();
+  installCommentHooks();
 
   const docRef = typeof document !== 'undefined' ? document : null;
   const hydrationGate = createHydrationGate({ win: pageWindow, doc: docRef });
