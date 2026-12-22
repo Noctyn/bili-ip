@@ -42,6 +42,9 @@ export function gmGet(key, defaultValue) {
  * @param {unknown} value
  */
 export function gmSet(key, value) {
+  if (key === SETTINGS_KEY) {
+    cachedSettings = null;
+  }
   const bridge = getBridge();
   if (bridge && typeof bridge.setValue === 'function') {
     bridge.setValue(key, value);
@@ -157,17 +160,35 @@ export const DEFAULT_SETTINGS = {
 };
 
 const SETTINGS_KEY = 'bili_ip_settings_v1';
+let cachedSettings = null;
+let cachedSettingsBridge = undefined;
 
 /**
- * Load user configuration merged with defaults.
+ * Invalidate in-memory settings cache.
+ */
+export function invalidateSettingsCache() {
+  cachedSettings = null;
+  cachedSettingsBridge = undefined;
+}
+
+/**
+ * Load user configuration merged with defaults (memoized in memory to avoid
+ * repeated GM_getValue calls on hot paths like pointerover and comment rendering).
  * @returns {typeof DEFAULT_SETTINGS}
  */
 export function getSettings() {
-  const saved = gmGet(SETTINGS_KEY, null);
-  if (!saved || typeof saved !== 'object') {
-    return { ...DEFAULT_SETTINGS };
+  const bridge = getBridge();
+  if (cachedSettings && cachedSettingsBridge === bridge) {
+    return cachedSettings;
   }
-  return { ...DEFAULT_SETTINGS, ...saved };
+  const saved = gmGet(SETTINGS_KEY, null);
+  cachedSettingsBridge = bridge;
+  if (!saved || typeof saved !== 'object') {
+    cachedSettings = { ...DEFAULT_SETTINGS };
+    return cachedSettings;
+  }
+  cachedSettings = { ...DEFAULT_SETTINGS, ...saved };
+  return cachedSettings;
 }
 
 /**
@@ -178,5 +199,7 @@ export function getSettings() {
 export function saveSettings(partial) {
   const next = { ...getSettings(), ...partial };
   gmSet(SETTINGS_KEY, next);
+  cachedSettings = next;
+  cachedSettingsBridge = getBridge();
   return next;
 }

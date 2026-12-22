@@ -35,1710 +35,6 @@
 
   const BILI_IP_VERSION = "1.3.7";
 
-  // --- src/core/gm.js ---
-  /**
-   * Tampermonkey GM_* API wrapper with optional test-bridge fallback
-   * (`window.__BILI_IP_GM_BRIDGE__`) so the compiled userscript runs identically
-   * in Tampermonkey and in Patchright E2E verification.
-   */
-  const pageWindow =
-    typeof unsafeWindow !== 'undefined'
-      ? unsafeWindow
-      : typeof window !== 'undefined'
-        ? window
-        : globalThis;
-
-  const MEMORY_STORE = new Map();
-
-  function getBridge() {
-    return pageWindow && pageWindow.__BILI_IP_GM_BRIDGE__ ? pageWindow.__BILI_IP_GM_BRIDGE__ : null;
-  }
-
-  /**
-   * Read persisted setting or cache value.
-   * @template T
-   * @param {string} key
-   * @param {T} defaultValue
-   * @returns {T}
-   */
-  function gmGet(key, defaultValue) {
-    const bridge = getBridge();
-    if (bridge && typeof bridge.getValue === 'function') {
-      const val = bridge.getValue(key);
-      return val === undefined ? defaultValue : val;
-    }
-    if (typeof GM_getValue === 'function') {
-      return GM_getValue(key, defaultValue);
-    }
-    return MEMORY_STORE.has(key) ? MEMORY_STORE.get(key) : defaultValue;
-  }
-
-  /**
-   * Persist setting or cache value.
-   * @param {string} key
-   * @param {unknown} value
-   */
-  function gmSet(key, value) {
-    const bridge = getBridge();
-    if (bridge && typeof bridge.setValue === 'function') {
-      bridge.setValue(key, value);
-      return;
-    }
-    if (typeof GM_setValue === 'function') {
-      GM_setValue(key, value);
-      return;
-    }
-    MEMORY_STORE.set(key, value);
-  }
-
-  /**
-   * Inject CSS stylesheet into the page document.
-   * @param {string} css
-   */
-  function gmAddStyle(css) {
-    if (typeof GM_addStyle === 'function') {
-      GM_addStyle(css);
-      return;
-    }
-    if (typeof document !== 'undefined') {
-      const style = document.createElement('style');
-      style.textContent = css;
-      (document.head || document.documentElement).appendChild(style);
-    }
-  }
-
-  /**
-   * Register a Tampermonkey menu command.
-   * @param {string} title
-   * @param {() => void} callback
-   */
-  function gmRegisterMenu(title, callback) {
-    if (typeof GM_registerMenuCommand === 'function') {
-      GM_registerMenuCommand(title, callback);
-    }
-  }
-
-  /**
-   * Perform cross-origin HTTP request using GM_xmlhttpRequest or test bridge.
-   * Supports text/json/arraybuffer responseType.
-   * @param {{
-   *   method?: string,
-   *   url: string,
-   *   headers?: Record<string, string>,
-   *   data?: string | Uint8Array | ArrayBuffer,
-   *   responseType?: 'text' | 'json' | 'arraybuffer',
-   *   timeout?: number,
-   *   anonymous?: boolean,
-   * }} opts
-   * @returns {Promise<{ status: number, responseText: string, response: unknown, headers: string }>}
-   */
-  function gmRequest(opts) {
-    const bridge = getBridge();
-    if (bridge && typeof bridge.request === 'function') {
-      let payload = opts;
-      if (opts.data instanceof Uint8Array) {
-        let bin = '';
-        for (let i = 0; i < opts.data.length; i++) bin += String.fromCharCode(opts.data[i]);
-        payload = { ...opts, dataBase64: btoa(bin), data: undefined };
-      }
-      return Promise.resolve(bridge.request(payload)).then((res) => {
-        if (opts.responseType === 'arraybuffer' && res && typeof res.responseBase64 === 'string') {
-          const bin = atob(res.responseBase64);
-          const arr = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-          return { ...res, response: arr.buffer };
-        }
-        return res;
-      });
-    }
-
-    return new Promise((resolve, reject) => {
-      if (typeof GM_xmlhttpRequest !== 'function') {
-        reject(new Error('GM_xmlhttpRequest is unavailable'));
-        return;
-      }
-      GM_xmlhttpRequest({
-        method: opts.method || 'GET',
-        url: opts.url,
-        headers: opts.headers || {},
-        data: opts.data,
-        responseType: opts.responseType || 'text',
-        timeout: opts.timeout || 15000,
-        anonymous: opts.anonymous !== undefined ? opts.anonymous : true,
-        onload(res) {
-          resolve({
-            status: res.status,
-            responseText: res.responseText || '',
-            response: res.response,
-            headers: res.responseHeaders || '',
-          });
-        },
-        onerror(err) {
-          reject(new Error(err?.error || 'GM_xmlhttpRequest network error'));
-        },
-        ontimeout() {
-          reject(new Error('GM_xmlhttpRequest timeout'));
-        },
-      });
-    });
-  }
-  const DEFAULT_SETTINGS = {
-    accessKey: '',
-    accessKeyAppKey: '783bbb7264451d82',
-    enableSpace: true,
-    enableHoverCard: true,
-    enableVideoDetail: true,
-    enableComments: true,
-    enableDynamic: true,
-  };
-
-  const SETTINGS_KEY = 'bili_ip_settings_v1';
-
-  /**
-   * Load user configuration merged with defaults.
-   * @returns {typeof DEFAULT_SETTINGS}
-   */
-  function getSettings() {
-    const saved = gmGet(SETTINGS_KEY, null);
-    if (!saved || typeof saved !== 'object') {
-      return { ...DEFAULT_SETTINGS };
-    }
-    return { ...DEFAULT_SETTINGS, ...saved };
-  }
-
-  /**
-   * Persist partial configuration updates.
-   * @param {Partial<typeof DEFAULT_SETTINGS>} partial
-   * @returns {typeof DEFAULT_SETTINGS}
-   */
-  function saveSettings(partial) {
-    const next = { ...getSettings(), ...partial };
-    gmSet(SETTINGS_KEY, next);
-    return next;
-  }
-
-  // --- src/core/hydration.js ---
-  /**
-   * SSR Hydration Gate to prevent mutating Bilibili DOM before Vue 2/3 finishes hydration.
-   *
-   * Bilibili video pages serve Vue 2 SSR markup (`#app[data-server-rendered="true"]`) and defer
-   * loading `video.*.js` (`__INITIAL_STATE__.insertScripts`). Mutating any descendant inside `#app`
-   * before `$mount('#app')` finishes triggers a hydration bailout -> `#app` rebuild -> duplicate
-   * `BiliHeader` initialization -> 64px blank `#biliMainHeader`.
-   */
-
-  function readVueMarker(obj) {
-    if (!obj || (typeof obj !== 'object' && typeof obj !== 'function')) return false;
-    return Boolean(obj.__vue__ || obj.__vue_app__ || obj.__vueParentComponent);
-  }
-
-  /**
-   * Check if a DOM node carries a mounted Vue 2 or Vue 3 instance.
-   * @param {any} node
-   * @returns {boolean}
-   */
-  function hasVueInstance(node) {
-    if (!node) return false;
-    if (readVueMarker(node)) return true;
-    if (node.wrappedJSObject && readVueMarker(node.wrappedJSObject)) return true;
-    return false;
-  }
-
-  /**
-   * Determine if `host` (or its SSR root `#app`) is still awaiting Vue hydration.
-   * Hard gate: returns `true` unconditionally while SSR markers or unmounted deferred scripts persist.
-   * @param {Element | null | undefined} host
-   * @param {Window | any} [win]
-   * @param {Document | any} [doc]
-   * @returns {boolean}
-   */
-  function isHostHydrating(
-    host,
-    win = pageWindow,
-    doc = typeof document !== 'undefined' ? document : null
-  ) {
-    if (!doc) return false;
-
-    // 1) Host or any ancestor (including traversing ShadowRoot host boundaries) still has Vue 2 SSR marker
-    let node = host;
-    while (node) {
-      if (typeof node.getAttribute === 'function' && node.getAttribute('data-server-rendered') !== null) {
-        return true;
-      }
-      node = node.parentNode || node.host || null;
-    }
-
-    const app = typeof doc.getElementById === 'function' ? doc.getElementById('app') : null;
-    if (app && typeof app.getAttribute === 'function' && app.getAttribute('data-server-rendered') !== null) {
-      return true;
-    }
-
-    // 2) Deferred SSR pages (`__INITIAL_STATE__.insertScripts`) must have Vue mounted before DOM edits
-    const state = win?.__INITIAL_STATE__;
-    const isDeferredSsr = !!(state && Array.isArray(state.insertScripts) && state.insertScripts.length > 0);
-    if (isDeferredSsr && app) {
-      if (hasVueInstance(app) || hasVueInstance(app.firstElementChild)) {
-        return false;
-      }
-      node = host;
-      while (node) {
-        if (hasVueInstance(node)) return false;
-        node = node.parentNode || node.host || null;
-      }
-      return true;
-    }
-
-    return false;
-  }
-
-  /**
-   * Check document-level SSR hydration status.
-   * @param {Window | any} [win]
-   * @param {Document | any} [doc]
-   * @returns {boolean}
-   */
-  function isDocumentHydrating(
-    win = pageWindow,
-    doc = typeof document !== 'undefined' ? document : null
-  ) {
-    if (!doc) return false;
-    const app = typeof doc.getElementById === 'function' ? doc.getElementById('app') : null;
-    if (app) {
-      return isHostHydrating(app, win, doc);
-    }
-    if (typeof doc.querySelector === 'function' && doc.querySelector('[data-server-rendered]')) {
-      return true;
-    }
-    return false;
-  }
-
-  /**
-   * Create a lifecycle gate ensuring load + SSR hydration + brief post-hydration settle
-   * all complete before any DOM observers or badge injections run.
-   */
-  function createHydrationGate({
-    win = pageWindow,
-    doc = typeof document !== 'undefined' ? document : null,
-    postLoadWaitMs = 400,
-    settleMs = 600,
-    loadFallbackMs = 8000,
-    now = () => Date.now(),
-  } = {}) {
-    let pageLoadStamp = doc && doc.readyState === 'complete' ? 0 : -1;
-    let domReadyStamp = doc && doc.readyState && doc.readyState !== 'loading' ? now() : 0;
-    let hydratedAt = 0;
-
-    const onLoad = () => {
-      if (pageLoadStamp < 0) pageLoadStamp = now();
-    };
-    const onDomReady = () => {
-      if (domReadyStamp === 0) domReadyStamp = now();
-    };
-
-    if (pageLoadStamp < 0 && win && typeof win.addEventListener === 'function') {
-      win.addEventListener('load', onLoad, { once: true });
-    }
-    if (domReadyStamp === 0 && doc && typeof doc.addEventListener === 'function') {
-      doc.addEventListener('DOMContentLoaded', onDomReady, { once: true });
-    }
-
-    function markLoaded(ts = now()) {
-      pageLoadStamp = ts;
-    }
-
-    function markDomReady(ts = now()) {
-      domReadyStamp = ts;
-    }
-
-    function resetSettle() {
-      hydratedAt = 0;
-    }
-
-    function canInject(host = null) {
-      if (isDocumentHydrating(win, doc) || (host && isHostHydrating(host, win, doc))) {
-        hydratedAt = 0;
-        return false;
-      }
-
-      const t = now();
-      const loadReady =
-        pageLoadStamp === 0 ||
-        (pageLoadStamp > 0 && t - pageLoadStamp >= postLoadWaitMs) ||
-        (domReadyStamp > 0 && t - domReadyStamp >= loadFallbackMs);
-
-      if (!loadReady) {
-        hydratedAt = 0;
-        return false;
-      }
-
-      if (hydratedAt === 0) {
-        hydratedAt = t;
-        return false;
-      }
-
-      return t - hydratedAt >= settleMs;
-    }
-
-    function whenReady(callback, pollMs = 200) {
-      if (canInject()) {
-        callback();
-        return () => {};
-      }
-
-      let timer = null;
-      let done = false;
-
-      const cleanup = () => {
-        if (timer !== null) {
-          clearInterval(timer);
-          timer = null;
-        }
-        if (win && typeof win.removeEventListener === 'function') {
-          win.removeEventListener('load', check);
-        }
-      };
-
-      const check = () => {
-        if (done) return;
-        if (canInject()) {
-          done = true;
-          cleanup();
-          callback();
-        }
-      };
-
-      timer = setInterval(check, pollMs);
-      if (win && typeof win.addEventListener === 'function') {
-        win.addEventListener('load', check, { once: true });
-      }
-
-      return () => {
-        done = true;
-        cleanup();
-      };
-    }
-
-    return {
-      markLoaded,
-      markDomReady,
-      resetSettle,
-      canInject,
-      whenReady,
-    };
-  }
-
-  // --- src/core/location.js ---
-  /**
-   * IP location text normalization and ID extraction helpers.
-   */
-
-  /**
-   * Normalize raw Bilibili IP location strings into clean region labels.
-   * E.g. "IP属地：广东" -> "广东", "发布于 浙江" -> "浙江".
-   * @param {unknown} raw
-   * @returns {string}
-   */
-  function normalizeLocation(raw) {
-    if (typeof raw !== 'string') return '';
-    let s = raw.trim();
-    if (!s) return '';
-
-    const markerRe = /(?:IP\s*属地|属地|发布于)\s*[：:\s]*/gi;
-    let lastEnd = -1;
-    let match;
-    while ((match = markerRe.exec(s)) !== null) {
-      lastEnd = match.index + match[0].length;
-    }
-    if (lastEnd >= 0) {
-      s = s.slice(lastEnd).trim();
-    } else if (/^IP\s*[：:\s]/i.test(s)) {
-      s = s.replace(/^IP\s*[：:\s]*/i, '').trim();
-    }
-
-    s = s
-      .split(/[·•|｜]/)[0]
-      .replace(/\s+\d+(?:\.\d+)?[万亿]?浏览.*$/, '')
-      .trim();
-
-    if (
-      !s ||
-      /^(?:null|undefined)$/i.test(s) ||
-      /^\d+$/.test(s) ||
-      /(?:浏览|阅读|点赞|评论|转发|编辑于|分钟前|小时前|天前|昨天|刚刚|\d{4}[-年/.]\d{1,2})/.test(s)
-    ) {
-      return '';
-    }
-    return s;
-  }
-
-  /**
-   * Extract BV ID from a URL or text string.
-   * @param {unknown} str
-   * @returns {string | null}
-   */
-  function extractBvid(str) {
-    if (typeof str !== 'string' || !str) return null;
-    const m = str.match(/BV1[0-9A-Za-z]{9}/);
-    return m ? m[0] : null;
-  }
-
-  /**
-   * Extract numeric user mid from a space URL or profile href.
-   * @param {unknown} url
-   * @returns {string | null}
-   */
-  function extractMidFromUrl(url) {
-    if (typeof url !== 'string' || !url) return null;
-    const m = url.match(/space\.bilibili\.com\/(\d+)/);
-    return m ? m[1] : null;
-  }
-
-  // --- src/core/cache.js ---
-  /**
-   * Persistent TTL cache, in-flight promise deduplication, and rate-limited request queue.
-   */
-  const TTL_HOME_IP = 6 * 60 * 60 * 1000;
-  const TTL_VIDEO_IP = 7 * 24 * 60 * 60 * 1000;
-  const TTL_DYN_IP = 7 * 24 * 60 * 60 * 1000;
-
-  const CACHE_STORAGE_KEY = 'bili_ip_cache_v1';
-  const MAX_PERSISTED_ENTRIES = 600;
-  class TtlCache {
-    /**
-     * @param {{ maxMemory?: number, persist?: boolean }} [opts]
-     */
-    constructor(opts = {}) {
-      this.maxMemory = opts.maxMemory || 1200;
-      this.persist = opts.persist !== false;
-      this.mem = new Map();
-      this.loaded = false;
-    }
-
-    _ensureLoaded() {
-      if (this.loaded) return;
-      this.loaded = true;
-      if (!this.persist) return;
-      const raw = gmGet(CACHE_STORAGE_KEY, null);
-      if (raw && typeof raw === 'object') {
-        const now = Date.now();
-        for (const [k, entry] of Object.entries(raw)) {
-          if (entry && typeof entry === 'object' && entry.exp > now) {
-            this.mem.set(k, entry);
-          }
-        }
-      }
-    }
-
-    _flush() {
-      if (!this.persist) return;
-      const now = Date.now();
-      const obj = {};
-      const entries = [...this.mem.entries()].filter(([, e]) => e.exp > now);
-      const slice = entries.slice(-MAX_PERSISTED_ENTRIES);
-      for (const [k, e] of slice) {
-        obj[k] = e;
-      }
-      gmSet(CACHE_STORAGE_KEY, obj);
-    }
-
-    /**
-     * @param {string} key
-     * @returns {unknown | undefined}
-     */
-    get(key) {
-      this._ensureLoaded();
-      const entry = this.mem.get(key);
-      if (!entry) return undefined;
-      if (entry.exp <= Date.now()) {
-        this.mem.delete(key);
-        return undefined;
-      }
-      // LRU touch
-      this.mem.delete(key);
-      this.mem.set(key, entry);
-      return entry.val;
-    }
-
-    /**
-     * @param {string} key
-     * @param {unknown} val
-     * @param {number} ttlMs
-     */
-    set(key, val, ttlMs) {
-      this._ensureLoaded();
-      if (this.mem.has(key)) this.mem.delete(key);
-      this.mem.set(key, { val, exp: Date.now() + ttlMs });
-      while (this.mem.size > this.maxMemory) {
-        const firstKey = this.mem.keys().next().value;
-        this.mem.delete(firstKey);
-      }
-      this._flush();
-    }
-
-    clear() {
-      this.mem.clear();
-      this.loaded = true;
-      if (this.persist) gmSet(CACHE_STORAGE_KEY, {});
-    }
-  }
-  class RequestQueue {
-    /**
-     * @param {{ concurrency?: number, intervalMs?: number }} [opts]
-     */
-    constructor(opts = {}) {
-      this.concurrency = opts.concurrency || 3;
-      this.intervalMs = opts.intervalMs || 140;
-      this.active = 0;
-      this.queue = [];
-      this.inFlight = new Map();
-      this.lastRunAt = 0;
-      this.backoffUntil = 0;
-    }
-
-    /**
-     * Deduplicate identical keys in-flight and schedule within concurrency/rate bounds.
-     * @template T
-     * @param {string} dedupeKey
-     * @param {() => Promise<T>} fn
-     * @returns {Promise<T>}
-     */
-    run(dedupeKey, fn) {
-      if (this.inFlight.has(dedupeKey)) {
-        return this.inFlight.get(dedupeKey);
-      }
-      const p = new Promise((resolve, reject) => {
-        this.queue.push({ fn, resolve, reject });
-        this._drain();
-      }).finally(() => {
-        this.inFlight.delete(dedupeKey);
-      });
-      this.inFlight.set(dedupeKey, p);
-      return p;
-    }
-
-    triggerBackoff(ms) {
-      this.backoffUntil = Math.max(this.backoffUntil, Date.now() + ms);
-    }
-
-    _drain() {
-      if (this.active >= this.concurrency || this.queue.length === 0) return;
-      const now = Date.now();
-      const waitMs = Math.max(0, this.backoffUntil - now, this.lastRunAt + this.intervalMs - now);
-      if (waitMs > 0) {
-        setTimeout(() => this._drain(), waitMs);
-        return;
-      }
-      const item = this.queue.shift();
-      if (!item) return;
-      this.active++;
-      this.lastRunAt = Date.now();
-      Promise.resolve()
-        .then(() => item.fn())
-        .then(
-          (res) => item.resolve(res),
-          (err) => item.reject(err)
-        )
-        .finally(() => {
-          this.active--;
-          this._drain();
-        });
-    }
-  }
-  const sharedCache = new TtlCache();
-  const apiQueue = new RequestQueue({ concurrency: 3, intervalMs: 140 });
-
-  // --- src/core/interceptor.js ---
-  /**
-   * Passive network interceptor (fetch & XMLHttpRequest at document-start)
-   * and structured in-memory store for:
-   * - Comments (reply_control.location indexed by rpid + composite fallback keys)
-   * - Videos (Related / Ranking / Popular / View pub_location)
-   * - Dynamics & Opus (dynId -> mid, bvid, pubLocationText, pubTime)
-   * - Hover Card user requests (/x/web-interface/card)
-   */
-
-  function normCommentText(txt) {
-    if (typeof txt !== 'string') return '';
-    return txt.replace(/\s+/g, '').slice(0, 24);
-  }
-
-  class PassiveStore {
-    constructor() {
-      this.replyById = new Map();
-      this.replyByMidText = new Map();
-      this.replyByMidTime = new Map();
-      this.videoLocations = new Map();
-      this.dynamics = new Map();
-      this.lastHoverCardMid = null;
-      this.listeners = new Set();
-    }
-
-    onUpdate(fn) {
-      this.listeners.add(fn);
-      return () => this.listeners.delete(fn);
-    }
-
-    _emit(kind) {
-      for (const fn of this.listeners) {
-        try {
-          fn(kind);
-        } catch {
-          // isolate listener errors
-        }
-      }
-    }
-
-    ingestRepliesPayload(json) {
-      const data = json?.data;
-      if (!data || typeof data !== 'object') return false;
-      let count = 0;
-
-      const visit = (item) => {
-        if (!item || typeof item !== 'object') return;
-        const loc = normalizeLocation(item.reply_control?.location);
-        const rpid = item.rpid_str || (item.rpid ? String(item.rpid) : '');
-        const mid = item.mid ? String(item.mid) : '';
-        const msg = normCommentText(item.content?.message);
-        const timeDesc = (item.reply_control?.time_desc || '').trim();
-
-        if (loc) {
-          if (rpid) this.replyById.set(rpid, loc);
-          if (mid && msg) this.replyByMidText.set(`${mid}|${msg}`, loc);
-          if (mid && timeDesc) this.replyByMidTime.set(`${mid}|${timeDesc}`, loc);
-          count++;
-        }
-        if (Array.isArray(item.replies)) {
-          for (const sub of item.replies) visit(sub);
-        }
-      };
-
-      const lists = [data.replies, data.top_replies, data.hots];
-      if (data.top?.upper) lists.push([data.top.upper]);
-      if (data.root) lists.push([data.root]);
-      for (const list of lists) {
-        if (Array.isArray(list)) {
-          for (const item of list) visit(item);
-        }
-      }
-
-      if (count > 0) this._emit('reply');
-      return count > 0;
-    }
-
-    lookupReplyLocation({ rpid, mid, text, timeText }) {
-      if (rpid && this.replyById.has(String(rpid))) {
-        return this.replyById.get(String(rpid));
-      }
-      const midStr = mid ? String(mid) : '';
-      const normTxt = normCommentText(text);
-      if (midStr && normTxt) {
-        const k = `${midStr}|${normTxt}`;
-        if (this.replyByMidText.has(k)) return this.replyByMidText.get(k);
-      }
-      const tStr = (timeText || '').trim();
-      if (midStr && tStr) {
-        const k2 = `${midStr}|${tStr}`;
-        if (this.replyByMidTime.has(k2)) return this.replyByMidTime.get(k2);
-      }
-      return '';
-    }
-
-    recordVideoLocation(bvid, rawLocation) {
-      const loc = normalizeLocation(rawLocation);
-      if (!bvid || !loc) return;
-      this.videoLocations.set(bvid, loc);
-      sharedCache.set(`vid:${bvid}`, loc, TTL_VIDEO_IP);
-    }
-
-    getVideoLocation(bvid) {
-      if (!bvid) return '';
-      if (this.videoLocations.has(bvid)) return this.videoLocations.get(bvid);
-      const c = sharedCache.get(`vid:${bvid}`);
-      return typeof c === 'string' ? c : '';
-    }
-
-    ingestVideoPayload(url, json) {
-      const data = json?.data;
-      if (!data) return false;
-      let updated = false;
-      const ingestItem = (v) => {
-        if (!v || typeof v !== 'object') return;
-        if (v.bvid && v.pub_location) {
-          this.recordVideoLocation(v.bvid, v.pub_location);
-          updated = true;
-        }
-      };
-      if (url.includes('/view/detail')) {
-        ingestItem(data.View);
-        if (Array.isArray(data.Related)) {
-          for (const r of data.Related) ingestItem(r);
-        }
-      } else if (url.includes('/ranking') || url.includes('/popular')) {
-        const list = data.list || [];
-        if (Array.isArray(list)) {
-          for (const r of list) ingestItem(r);
-        }
-      } else {
-        ingestItem(data);
-      }
-      if (updated) this._emit('video');
-      return updated;
-    }
-
-    ingestDynamicPayload(json) {
-      const data = json?.data;
-      if (!data) return false;
-      let updated = false;
-
-      const visitDyn = (item) => {
-        if (!item || typeof item !== 'object') return;
-        const id = item.id_str ? String(item.id_str) : '';
-        const auth = item.modules?.module_author;
-        const major = item.modules?.module_dynamic?.major;
-        const bvid =
-          major?.archive?.bvid ||
-          extractBvid(major?.archive?.jump_url) ||
-          extractBvid(major?.opus?.jump_url) ||
-          null;
-        const pubLoc = normalizeLocation(auth?.pub_location_text);
-
-        if (id) {
-          this.dynamics.set(id, {
-            id,
-            type: item.type || '',
-            mid: auth?.mid ? String(auth.mid) : '',
-            name: auth?.name || '',
-            pubTime: (auth?.pub_time || '').trim(),
-            pubAction: (auth?.pub_action || '').trim(),
-            pubLocationText: pubLoc,
-            bvid,
-          });
-          updated = true;
-        }
-        if (item.orig) visitDyn(item.orig);
-      };
-
-      if (Array.isArray(data.items)) {
-        for (const it of data.items) visitDyn(it);
-      }
-      if (data.item) visitDyn(data.item);
-
-      if (updated) this._emit('dynamic');
-      return updated;
-    }
-
-    ingestUrlAndJson(url, json) {
-      if (!url || !json || typeof json !== 'object') return;
-      if (url.includes('/x/v2/reply/')) {
-        this.ingestRepliesPayload(json);
-      } else if (
-        url.includes('/x/web-interface/view') ||
-        url.includes('/x/web-interface/ranking') ||
-        url.includes('/x/web-interface/popular')
-      ) {
-        this.ingestVideoPayload(url, json);
-      } else if (url.includes('/x/polymer/web-dynamic/')) {
-        this.ingestDynamicPayload(json);
-      }
-    }
-
-    trackRequestUrl(url) {
-      if (typeof url !== 'string') return;
-      if (url.includes('/x/web-interface/card')) {
-        const m = url.match(/[?&]mid=(\d+)/);
-        if (m) {
-          this.lastHoverCardMid = m[1];
-          this._emit('hover');
-        }
-      }
-    }
-  }
-  const passiveStore = new PassiveStore();
-
-  let interceptorInstalled = false;
-
-  function shouldInspectUrl(url) {
-    if (typeof url !== 'string') return false;
-    return (
-      url.includes('/x/v2/reply/') ||
-      url.includes('/x/web-interface/view') ||
-      url.includes('/x/web-interface/ranking') ||
-      url.includes('/x/web-interface/popular') ||
-      url.includes('/x/polymer/web-dynamic/') ||
-      url.includes('/x/web-interface/card')
-    );
-  }
-
-  /**
-   * Hook fetch and XMLHttpRequest on `pageWindow` at `document-start`.
-   */
-  function installInterceptor() {
-    if (interceptorInstalled || !pageWindow) return;
-    interceptorInstalled = true;
-
-    // Hook fetch
-    const origFetch = pageWindow.fetch;
-    if (typeof origFetch === 'function') {
-      pageWindow.fetch = function patchedFetch(input, init) {
-        const url = typeof input === 'string' ? input : input?.url || '';
-        if (shouldInspectUrl(url)) {
-          passiveStore.trackRequestUrl(url);
-        }
-        const p = origFetch.apply(this, arguments);
-        if (shouldInspectUrl(url)) {
-          p.then((resp) => {
-            if (!resp || typeof resp.clone !== 'function') return;
-            resp
-              .clone()
-              .json()
-              .then((json) => passiveStore.ingestUrlAndJson(url, json))
-              .catch(() => {});
-          }).catch(() => {});
-        }
-        return p;
-      };
-    }
-
-    // Hook XMLHttpRequest
-    const XHR = pageWindow.XMLHttpRequest;
-    if (XHR && XHR.prototype) {
-      const origOpen = XHR.prototype.open;
-      const origSend = XHR.prototype.send;
-      XHR.prototype.open = function patchedOpen(_method, url) {
-        this.__biliIpUrl = typeof url === 'string' ? url : String(url || '');
-        return origOpen.apply(this, arguments);
-      };
-      XHR.prototype.send = function patchedSend() {
-        const url = this.__biliIpUrl || '';
-        if (shouldInspectUrl(url)) {
-          passiveStore.trackRequestUrl(url);
-          this.addEventListener('load', () => {
-            try {
-              if (this.responseType === '' || this.responseType === 'text') {
-                const json = JSON.parse(this.responseText);
-                passiveStore.ingestUrlAndJson(url, json);
-              } else if (this.responseType === 'json' && this.response) {
-                passiveStore.ingestUrlAndJson(url, this.response);
-              }
-            } catch {
-              // ignore non-JSON responses
-            }
-          });
-        }
-        return origSend.apply(this, arguments);
-      };
-    }
-  }
-
-  // --- src/ui/styles.js ---
-  /**
-   * Native Bilibili-aligned plain metadata styles for IP属地 display and Shadow DOM injection.
-   */
-  const BILI_IP_BADGE_CSS = `
-  /* Default inline metadata (comments, sub-replies, dynamic/opus timestamps) */
-  .bili-ip-badge {
-    display: inline-flex;
-    align-items: center;
-    width: fit-content;
-    margin-left: 10px;
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: var(--text3, #9499a0);
-    font-size: 13px;
-    font-weight: 400;
-    line-height: 18px;
-    letter-spacing: 0;
-    vertical-align: baseline;
-    white-space: nowrap;
-    user-select: none;
-    flex-shrink: 0;
-  }
-
-  /* Video detail metadata bar (.video-info-detail-list / .pubdate-ip) */
-  .bili-ip-badge--video-meta {
-    margin-left: 12px;
-    font-size: 13px;
-    line-height: 18px;
-    color: var(--text3, #9499a0);
-  }
-
-  /* Auth prompt styling (compact inline) */
-  .bili-ip-badge--auth {
-    cursor: pointer;
-    color: var(--text3, #9499a0);
-    transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
-  }
-
-  .bili-ip-badge--auth:hover {
-    color: #00aeec;
-  }
-
-  /* Space header banner pill */
-  .bili-ip-badge--banner {
-    background: rgba(0, 0, 0, 0.34);
-    backdrop-filter: blur(6px);
-    -webkit-backdrop-filter: blur(6px);
-    color: rgba(255, 255, 255, 0.90);
-    border: 1px solid rgba(255, 255, 255, 0.18);
-    border-radius: 4px;
-    padding: 1px 7px;
-    margin-left: 8px;
-    font-size: 12px;
-    line-height: 18px;
-  }
-
-  .bili-ip-badge--banner.bili-ip-badge--auth {
-    background: rgba(0, 0, 0, 0.26);
-    color: rgba(255, 255, 255, 0.85);
-    border: 1px dashed rgba(255, 255, 255, 0.34);
-  }
-
-  .bili-ip-badge--banner.bili-ip-badge--auth:hover {
-    background: rgba(0, 174, 236, 0.22);
-    border-color: rgba(35, 173, 229, 0.72);
-    color: #ffffff;
-  }
-
-  /* Hover Card Bilibili-App-aligned frameless [IP] + [UID] metadata rows (fixed height prevents layout bounce) */
-  .bili-ip-card-meta {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 4px;
-    margin: 8px 0 4px 0;
-    padding: 0;
-    background: transparent;
-    border: none;
-    box-sizing: border-box;
-  }
-
-  .user-card-m-exp .info .bili-ip-card-meta {
-    margin: 6px 0 6px 0;
-  }
-
-  .bili-ip-card-meta .bili-ip-badge--card-row {
-    display: inline-flex;
-    align-items: center;
-    width: fit-content;
-    max-width: 100%;
-    height: 18px;
-    line-height: 18px;
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
-    background: transparent;
-    border: none;
-    border-radius: 0;
-    font-size: 12px;
-    font-weight: 400;
-    color: var(--text2, #61666d);
-    transition: color 0.15s ease;
-  }
-
-  .bili-ip-card-meta .bili-ip-card__icon {
-    display: inline-block;
-    flex-shrink: 0;
-    margin: 0 6px 0 0;
-    color: currentColor;
-  }
-
-  .bili-ip-card-meta .bili-ip-card__text {
-    color: var(--text2, #61666d);
-    line-height: 18px;
-  }
-
-  .bili-ip-card-meta .bili-ip-card__text--muted {
-    color: var(--text3, #9499a0);
-  }
-
-  .bili-ip-card-meta .bili-ip-card__text--auth {
-    color: var(--text2, #61666d);
-  }
-
-  .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--empty {
-    color: var(--text3, #9499a0);
-  }
-
-  .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth {
-    cursor: pointer;
-  }
-
-  .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover,
-  .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover .bili-ip-card__text {
-    color: #00aeec;
-  }
-
-  .bili-ip-card-meta .bili-ip-card-uid {
-    display: inline-flex;
-    align-items: center;
-    width: fit-content;
-    max-width: 100%;
-    height: 18px;
-    line-height: 18px;
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
-    background: transparent;
-    border: none;
-    font-size: 12px;
-    font-weight: 400;
-    color: var(--text3, #9499a0);
-    cursor: pointer;
-    user-select: text;
-    white-space: nowrap;
-    transition: color 0.15s ease;
-  }
-
-  .bili-ip-card-meta .bili-ip-card-uid:hover {
-    color: #00aeec;
-  }
-
-  .bili-ip-card-meta .bili-ip-card-uid__text {
-    line-height: 18px;
-    font-variant-numeric: tabular-nums;
-  }
-
-  .bili-ip-card-meta .bili-ip-card-uid__copied {
-    margin-left: 6px;
-    font-size: 11px;
-    color: #00aeec;
-  }
-
-  .bili-ip-skeleton--card {
-    width: 38px;
-    height: 10px;
-  }
-
-  @keyframes bili-ip-shimmer {
-    0% { background-position: 200% 0; }
-    100% { background-position: -200% 0; }
-  }
-
-  .bili-ip-loading-label {
-    color: var(--text3, #9499a0);
-  }
-
-  .bili-ip-skeleton {
-    display: inline-block;
-    width: 38px;
-    height: 11px;
-    border-radius: 3px;
-    vertical-align: middle;
-    background: linear-gradient(
-      90deg,
-      rgba(148, 153, 160, 0.16) 25%,
-      rgba(148, 153, 160, 0.32) 50%,
-      rgba(148, 153, 160, 0.16) 75%
-    );
-    background-size: 200% 100%;
-    animation: bili-ip-shimmer 1.2s ease-in-out infinite;
-  }
-
-  .bili-ip-skeleton--inline {
-    width: 28px;
-    height: 11px;
-  }
-
-  @media (prefers-reduced-motion: reduce) {
-    .bili-ip-skeleton {
-      animation: none;
-    }
-  }
-
-  /* Navbar self avatar hover popover inline coins-row item */
-  .bili-header .avatar-panel-popover .coins-item,
-  .avatar-panel-popover .coins-item {
-    flex-wrap: wrap;
-    row-gap: 4px;
-  }
-
-  .bili-header .avatar-panel-popover .bili-ip-badge--popover-row,
-  .avatar-panel-popover .bili-ip-badge--popover-row {
-    display: inline-flex;
-    align-items: center;
-    margin: 0;
-    padding: 0;
-    background: transparent;
-    border: none;
-    font-size: 12px;
-    line-height: 19.2px;
-    font-weight: 400;
-    white-space: nowrap;
-  }
-
-  .bili-header .avatar-panel-popover .bili-ip-popover__label,
-  .avatar-panel-popover .bili-ip-popover__label {
-    display: inline-block;
-    color: var(--text3, #9499a0);
-    margin: 0 5px 0 0;
-  }
-
-  .bili-header .avatar-panel-popover .bili-ip-popover__val,
-  .avatar-panel-popover .bili-ip-popover__val {
-    display: inline-block;
-    color: var(--text1, #18191c);
-    margin: 0;
-  }
-
-  .bili-header .avatar-panel-popover .bili-ip-badge--popover-row.bili-ip-badge--auth,
-  .avatar-panel-popover .bili-ip-badge--popover-row.bili-ip-badge--auth {
-    cursor: pointer;
-  }
-
-  .bili-header .avatar-panel-popover .bili-ip-badge--popover-row.bili-ip-badge--auth:hover .bili-ip-popover__label,
-  .bili-header .avatar-panel-popover .bili-ip-badge--popover-row.bili-ip-badge--auth:hover .bili-ip-popover__val,
-  .avatar-panel-popover .bili-ip-badge--popover-row.bili-ip-badge--auth:hover .bili-ip-popover__label,
-  .avatar-panel-popover .bili-ip-badge--popover-row.bili-ip-badge--auth:hover .bili-ip-popover__val {
-    color: #00aeec;
-  }
-
-  .bili-ip-space-header-slot {
-    display: inline-flex;
-    align-items: center;
-    margin-left: 8px;
-  }
-
-  /* Dark theme support */
-  html.night-mode .bili-ip-badge:not(.bili-ip-badge--banner),
-  html[data-theme="dark"] .bili-ip-badge:not(.bili-ip-badge--banner),
-  html.bili_dark .bili-ip-badge:not(.bili-ip-badge--banner),
-  :host([dark]) .bili-ip-badge:not(.bili-ip-badge--banner) {
-    color: var(--text3, #757a81);
-  }
-
-  html.night-mode .bili-header .avatar-panel-popover .bili-ip-popover__label,
-  html[data-theme="dark"] .bili-header .avatar-panel-popover .bili-ip-popover__label,
-  html.bili_dark .bili-header .avatar-panel-popover .bili-ip-popover__label,
-  :host([dark]) .bili-header .avatar-panel-popover .bili-ip-popover__label,
-  html.night-mode .avatar-panel-popover .bili-ip-popover__label,
-  html[data-theme="dark"] .avatar-panel-popover .bili-ip-popover__label,
-  html.bili_dark .avatar-panel-popover .bili-ip-popover__label,
-  :host([dark]) .avatar-panel-popover .bili-ip-popover__label {
-    color: var(--text3, #757a81);
-  }
-
-  html.night-mode .bili-header .avatar-panel-popover .bili-ip-popover__val,
-  html[data-theme="dark"] .bili-header .avatar-panel-popover .bili-ip-popover__val,
-  html.bili_dark .bili-header .avatar-panel-popover .bili-ip-popover__val,
-  :host([dark]) .bili-header .avatar-panel-popover .bili-ip-popover__val,
-  html.night-mode .avatar-panel-popover .bili-ip-popover__val,
-  html[data-theme="dark"] .avatar-panel-popover .bili-ip-popover__val,
-  html.bili_dark .avatar-panel-popover .bili-ip-popover__val,
-  :host([dark]) .avatar-panel-popover .bili-ip-popover__val {
-    color: var(--text1, #e7e9eb);
-  }
-
-  html.night-mode .bili-ip-skeleton,
-  html[data-theme="dark"] .bili-ip-skeleton,
-  html.bili_dark .bili-ip-skeleton,
-  :host([dark]) .bili-ip-skeleton {
-    background: linear-gradient(
-      90deg,
-      rgba(255, 255, 255, 0.08) 25%,
-      rgba(255, 255, 255, 0.18) 50%,
-      rgba(255, 255, 255, 0.08) 75%
-    );
-    background-size: 200% 100%;
-  }
-
-  html.night-mode .bili-ip-card-meta .bili-ip-badge--card-row,
-  html[data-theme="dark"] .bili-ip-card-meta .bili-ip-badge--card-row,
-  html.bili_dark .bili-ip-card-meta .bili-ip-badge--card-row,
-  :host([dark]) .bili-ip-card-meta .bili-ip-badge--card-row,
-  html.night-mode .bili-ip-card-meta .bili-ip-card__text,
-  html[data-theme="dark"] .bili-ip-card-meta .bili-ip-card__text,
-  html.bili_dark .bili-ip-card-meta .bili-ip-card__text,
-  :host([dark]) .bili-ip-card-meta .bili-ip-card__text {
-    color: var(--text2, #a2a7ae);
-  }
-
-  html.night-mode .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--empty,
-  html[data-theme="dark"] .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--empty,
-  html.bili_dark .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--empty,
-  :host([dark]) .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--empty,
-  html.night-mode .bili-ip-card-meta .bili-ip-card__text--muted,
-  html[data-theme="dark"] .bili-ip-card-meta .bili-ip-card__text--muted,
-  html.bili_dark .bili-ip-card-meta .bili-ip-card__text--muted,
-  :host([dark]) .bili-ip-card-meta .bili-ip-card__text--muted,
-  html.night-mode .bili-ip-card-meta .bili-ip-card-uid,
-  html[data-theme="dark"] .bili-ip-card-meta .bili-ip-card-uid,
-  html.bili_dark .bili-ip-card-meta .bili-ip-card-uid,
-  :host([dark]) .bili-ip-card-meta .bili-ip-card-uid {
-    color: var(--text3, #757a81);
-  }
-
-  html.night-mode .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover,
-  html[data-theme="dark"] .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover,
-  html.bili_dark .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover,
-  :host([dark]) .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover,
-  html.night-mode .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover .bili-ip-card__text,
-  html[data-theme="dark"] .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover .bili-ip-card__text,
-  html.bili_dark .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover .bili-ip-card__text,
-  :host([dark]) .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover .bili-ip-card__text,
-  html.night-mode .bili-ip-card-meta .bili-ip-card-uid:hover,
-  html[data-theme="dark"] .bili-ip-card-meta .bili-ip-card-uid:hover,
-  html.bili_dark .bili-ip-card-meta .bili-ip-card-uid:hover,
-  :host([dark]) .bili-ip-card-meta .bili-ip-card-uid:hover {
-    color: #36b9ec;
-  }
-
-  html.night-mode .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
-  html[data-theme="dark"] .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
-  html.bili_dark .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
-  :host([dark]) .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover {
-    color: #36b9ec;
-  }
-
-  @media (prefers-color-scheme: dark) {
-    .bili-ip-badge:not(.bili-ip-badge--banner) {
-      color: var(--text3, #757a81);
-    }
-    .bili-header .avatar-panel-popover .bili-ip-popover__label,
-    .avatar-panel-popover .bili-ip-popover__label {
-      color: var(--text3, #757a81);
-    }
-    .bili-header .avatar-panel-popover .bili-ip-popover__val,
-    .avatar-panel-popover .bili-ip-popover__val {
-      color: var(--text1, #e7e9eb);
-    }
-    .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover {
-      color: #36b9ec;
-    }
-  }
-  `;
-
-  let globalInjected = false;
-  const styledShadows = new WeakSet();
-  function injectGlobalStyle() {
-    if (globalInjected) return;
-    globalInjected = true;
-    gmAddStyle(BILI_IP_BADGE_CSS);
-  }
-
-  /**
-   * Ensure badge CSS is injected inside an open ShadowRoot.
-   * @param {ShadowRoot | null | undefined} shadowRoot
-   */
-  function ensureShadowStyle(shadowRoot) {
-    if (!shadowRoot || styledShadows.has(shadowRoot)) return;
-    styledShadows.add(shadowRoot);
-    try {
-      const style = document.createElement('style');
-      style.setAttribute('data-bili-ip-style', '1');
-      style.textContent = BILI_IP_BADGE_CSS;
-      shadowRoot.appendChild(style);
-    } catch {
-      // ignore closed/read-only shadow roots
-    }
-  }
-
-  // --- src/core/qr.js ---
-  /**
-   * Self-contained pure-JS QR code generator (Byte mode, ECC Level M, Versions 1..10)
-   * rendering directly to an HTMLCanvasElement.
-   * Avoids any third-party QR image CDN requests.
-   */
-
-  // GF(256) with primitive polynomial x^8 + x^4 + x^3 + x^2 + 1 (0x11d)
-  const GF_EXP = new Uint8Array(512);
-  const GF_LOG = new Uint8Array(256);
-  {
-    let x = 1;
-    for (let i = 0; i < 255; i++) {
-      GF_EXP[i] = x;
-      GF_LOG[x] = i;
-      x <<= 1;
-      if (x & 0x100) x ^= 0x11d;
-    }
-    for (let i = 255; i < 512; i++) {
-      GF_EXP[i] = GF_EXP[i - 255];
-    }
-  }
-
-  function gfMul(a, b) {
-    if (a === 0 || b === 0) return 0;
-    return GF_EXP[GF_LOG[a] + GF_LOG[b]];
-  }
-
-  function rsGeneratorPoly(degree) {
-    let poly = new Uint8Array([1]);
-    for (let i = 0; i < degree; i++) {
-      const next = new Uint8Array(poly.length + 1);
-      const factor = GF_EXP[i];
-      for (let j = 0; j < poly.length; j++) {
-        next[j] ^= poly[j];
-        next[j + 1] ^= gfMul(poly[j], factor);
-      }
-      poly = next;
-    }
-    return poly;
-  }
-
-  function rsEncode(data, ecCount) {
-    const gen = rsGeneratorPoly(ecCount);
-    const res = new Uint8Array(data.length + ecCount);
-    res.set(data, 0);
-    for (let i = 0; i < data.length; i++) {
-      const coef = res[i];
-      if (coef !== 0) {
-        for (let j = 0; j < gen.length; j++) {
-          res[i + j] ^= gfMul(gen[j], coef);
-        }
-      }
-    }
-    return res.subarray(data.length);
-  }
-
-  // Version specs for ECC Level M: [version, totalDataCodewords, ecPerBlock, blocksG1, dataPerG1, blocksG2, dataPerG2, alignCoords]
-  const QR_M_SPECS = [
-    [1, 16, 10, 1, 16, 0, 0, []],
-    [2, 28, 16, 1, 28, 0, 0, [6, 18]],
-    [3, 44, 26, 1, 44, 0, 0, [6, 22]],
-    [4, 64, 18, 2, 32, 0, 0, [6, 26]],
-    [5, 86, 24, 2, 43, 0, 0, [6, 30]],
-    [6, 108, 16, 4, 27, 0, 0, [6, 34]],
-    [7, 124, 18, 4, 31, 0, 0, [6, 22, 38]],
-    [8, 154, 22, 2, 38, 2, 39, [6, 24, 42]],
-    [9, 182, 22, 3, 36, 2, 37, [6, 26, 46]],
-    [10, 216, 26, 4, 43, 1, 44, [6, 28, 50]],
-  ];
-
-  function chooseSpec(byteLen) {
-    for (const spec of QR_M_SPECS) {
-      const version = spec[0];
-      const totalData = spec[1];
-      const countBits = version <= 9 ? 8 : 16;
-      const totalBits = 4 + countBits + byteLen * 8;
-      if (totalBits <= totalData * 8) {
-        return spec;
-      }
-    }
-    throw new Error('QR payload too long for versions 1-10');
-  }
-
-  function buildCodewords(bytes, spec) {
-    const [version, totalData, ecPerBlock, b1, d1, b2, d2] = spec;
-    const bits = [];
-    const pushBits = (val, len) => {
-      for (let i = len - 1; i >= 0; i--) {
-        bits.push((val >>> i) & 1);
-      }
-    };
-    pushBits(0b0100, 4); // Byte mode
-    pushBits(bytes.length, version <= 9 ? 8 : 16);
-    for (const b of bytes) pushBits(b, 8);
-    const maxBits = totalData * 8;
-    for (let i = 0; i < 4 && bits.length < maxBits; i++) bits.push(0);
-    while (bits.length % 8 !== 0) bits.push(0);
-
-    const dataBytes = [];
-    for (let i = 0; i < bits.length; i += 8) {
-      let val = 0;
-      for (let j = 0; j < 8; j++) val = (val << 1) | bits[i + j];
-      dataBytes.push(val);
-    }
-    const pads = [0xec, 0x11];
-    let pIdx = 0;
-    while (dataBytes.length < totalData) {
-      dataBytes.push(pads[pIdx % 2]);
-      pIdx++;
-    }
-
-    const dataBlocks = [];
-    const ecBlocks = [];
-    let offset = 0;
-    for (let i = 0; i < b1; i++) {
-      const blk = new Uint8Array(dataBytes.slice(offset, offset + d1));
-      offset += d1;
-      dataBlocks.push(blk);
-      ecBlocks.push(rsEncode(blk, ecPerBlock));
-    }
-    for (let i = 0; i < b2; i++) {
-      const blk = new Uint8Array(dataBytes.slice(offset, offset + d2));
-      offset += d2;
-      dataBlocks.push(blk);
-      ecBlocks.push(rsEncode(blk, ecPerBlock));
-    }
-
-    const out = [];
-    const maxDataLen = Math.max(d1, d2);
-    for (let i = 0; i < maxDataLen; i++) {
-      for (const blk of dataBlocks) {
-        if (i < blk.length) out.push(blk[i]);
-      }
-    }
-    for (let i = 0; i < ecPerBlock; i++) {
-      for (const ec of ecBlocks) {
-        out.push(ec[i]);
-      }
-    }
-    return out;
-  }
-
-  function drawFinder(grid, reserved, r0, c0) {
-    const n = grid.length;
-    for (let dr = -1; dr <= 7; dr++) {
-      for (let dc = -1; dc <= 7; dc++) {
-        const r = r0 + dr;
-        const c = c0 + dc;
-        if (r < 0 || r >= n || c < 0 || c >= n) continue;
-        reserved[r][c] = true;
-        const inOuter = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
-        const onBorder = dr === 0 || dr === 6 || dc === 0 || dc === 6;
-        const inInner = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4;
-        grid[r][c] = inOuter && (onBorder || inInner) ? 1 : 0;
-      }
-    }
-  }
-
-  function drawAlignment(grid, reserved, cr, cc) {
-    for (let dr = -2; dr <= 2; dr++) {
-      for (let dc = -2; dc <= 2; dc++) {
-        const r = cr + dr;
-        const c = cc + dc;
-        reserved[r][c] = true;
-        grid[r][c] = Math.abs(dr) === 2 || Math.abs(dc) === 2 || (dr === 0 && dc === 0) ? 1 : 0;
-      }
-    }
-  }
-
-  function versionBits(version) {
-    let d = version << 12;
-    const gen = 0x1f25;
-    for (let i = 17; i >= 12; i--) {
-      if ((d >>> i) & 1) d ^= gen << (i - 12);
-    }
-    return (version << 12) | d;
-  }
-
-  function placeVersionInfo(grid, reserved, version) {
-    if (version < 7) return;
-    const n = grid.length;
-    const bits = versionBits(version);
-    for (let i = 0; i < 18; i++) {
-      const bit = (bits >>> i) & 1;
-      const r = Math.floor(i / 3);
-      const c = n - 11 + (i % 3);
-      reserved[r][c] = true;
-      grid[r][c] = bit;
-      reserved[c][r] = true;
-      grid[c][r] = bit;
-    }
-  }
-
-  function formatBitsForMask(maskId) {
-    // ECC M = 00
-    const data = (0b00 << 3) | maskId;
-    let d = data << 10;
-    const gen = 0b10100110111;
-    for (let i = 14; i >= 10; i--) {
-      if ((d >>> i) & 1) d ^= gen << (i - 10);
-    }
-    return ((data << 10) | d) ^ 0b101010000010010;
-  }
-
-  function placeFormat(grid, reserved, maskId) {
-    const n = grid.length;
-    const fmt = formatBitsForMask(maskId);
-    const bit = (idx) => (fmt >>> idx) & 1;
-
-    // Copy 1 around top-left finder: MSB (bit 14) at (8,0) .. LSB (bit 0) at (0,8)
-    const coords1 = [
-      [8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8],
-      [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8],
-    ];
-    for (let i = 0; i < 15; i++) {
-      const [r, c] = coords1[i];
-      reserved[r][c] = true;
-      grid[r][c] = bit(14 - i);
-    }
-    // Copy 2: bit 14..8 at bottom-left (n-1,8)..(n-7,8), bit 7..0 at top-right (8,n-8)..(8,n-1)
-    for (let i = 0; i < 7; i++) {
-      reserved[n - 1 - i][8] = true;
-      grid[n - 1 - i][8] = bit(14 - i);
-    }
-    for (let i = 0; i < 8; i++) {
-      reserved[8][n - 8 + i] = true;
-      grid[8][n - 8 + i] = bit(7 - i);
-    }
-  }
-
-  function penaltyScore(grid) {
-    const n = grid.length;
-    let score = 0;
-    // Rule 1: runs of 5+
-    for (let r = 0; r < n; r++) {
-      let run = 1;
-      for (let c = 1; c < n; c++) {
-        if (grid[r][c] === grid[r][c - 1]) run++;
-        else {
-          if (run >= 5) score += 3 + (run - 5);
-          run = 1;
-        }
-      }
-      if (run >= 5) score += 3 + (run - 5);
-    }
-    for (let c = 0; c < n; c++) {
-      let run = 1;
-      for (let r = 1; r < n; r++) {
-        if (grid[r][c] === grid[r - 1][c]) run++;
-        else {
-          if (run >= 5) score += 3 + (run - 5);
-          run = 1;
-        }
-      }
-      if (run >= 5) score += 3 + (run - 5);
-    }
-    // Rule 2: 2x2 blocks
-    for (let r = 0; r < n - 1; r++) {
-      for (let c = 0; c < n - 1; c++) {
-        const v = grid[r][c];
-        if (v === grid[r][c + 1] && v === grid[r + 1][c] && v === grid[r + 1][c + 1]) {
-          score += 3;
-        }
-      }
-    }
-    // Rule 4: dark ratio
-    let dark = 0;
-    for (let r = 0; r < n; r++) {
-      for (let c = 0; c < n; c++) if (grid[r][c]) dark++;
-    }
-    const pct = (dark * 100) / (n * n);
-    score += Math.floor(Math.abs(pct - 50) / 5) * 10;
-    return score;
-  }
-
-  const MASK_FNS = [
-    (r, c) => (r + c) % 2 === 0,
-    (r) => r % 2 === 0,
-    (_r, c) => c % 3 === 0,
-    (r, c) => (r + c) % 3 === 0,
-    (r, c) => (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0,
-    (r, c) => ((r * c) % 2) + ((r * c) % 3) === 0,
-    (r, c) => (((r * c) % 2) + ((r * c) % 3)) % 2 === 0,
-    (r, c) => (((r + c) % 2) + ((r * c) % 3)) % 2 === 0,
-  ];
-
-  /**
-   * Generate a QR matrix (2D array of 0/1) for the given UTF-8 text.
-   * @param {string} text
-   * @returns {number[][]}
-   */
-  function encodeQrMatrix(text) {
-    const bytes = new TextEncoder().encode(text);
-    const spec = chooseSpec(bytes.length);
-    const version = spec[0];
-    const alignCoords = spec[7];
-    const codewords = buildCodewords(bytes, spec);
-    const size = version * 4 + 17;
-
-    const base = Array.from({ length: size }, () => new Uint8Array(size));
-    const reserved = Array.from({ length: size }, () => new Array(size).fill(false));
-
-    drawFinder(base, reserved, 0, 0);
-    drawFinder(base, reserved, 0, size - 7);
-    drawFinder(base, reserved, size - 7, 0);
-
-    for (const r of alignCoords) {
-      for (const c of alignCoords) {
-        if (reserved[r][c]) continue;
-        drawAlignment(base, reserved, r, c);
-      }
-    }
-
-    for (let i = 8; i < size - 8; i++) {
-      reserved[6][i] = true;
-      base[6][i] = i % 2 === 0 ? 1 : 0;
-      reserved[i][6] = true;
-      base[i][6] = i % 2 === 0 ? 1 : 0;
-    }
-
-    // Dark module
-    reserved[4 * version + 9][8] = true;
-    base[4 * version + 9][8] = 1;
-
-    // Reserve and place Version Information for versions >= 7 before data placement
-    placeVersionInfo(base, reserved, version);
-
-    // Reserve format info area
-    placeFormat(base, reserved, 0);
-
-    // Place data bits in zigzag
-    const bitStream = [];
-    for (const cw of codewords) {
-      for (let b = 7; b >= 0; b--) bitStream.push((cw >>> b) & 1);
-    }
-    let bitIdx = 0;
-    let upward = true;
-    for (let col = size - 1; col > 0; col -= 2) {
-      if (col === 6) col--;
-      for (let step = 0; step < size; step++) {
-        const r = upward ? size - 1 - step : step;
-        for (let dc = 0; dc < 2; dc++) {
-          const c = col - dc;
-          if (!reserved[r][c]) {
-            base[r][c] = bitIdx < bitStream.length ? bitStream[bitIdx++] : 0;
-          }
-        }
-      }
-      upward = !upward;
-    }
-
-    // Pick best mask
-    let bestGrid = null;
-    let bestScore = Infinity;
-    for (let m = 0; m < MASK_FNS.length; m++) {
-      const cand = base.map((row) => Array.from(row));
-      const fn = MASK_FNS[m];
-      for (let r = 0; r < size; r++) {
-        for (let c = 0; c < size; c++) {
-          if (!reserved[r][c] && fn(r, c)) {
-            cand[r][c] ^= 1;
-          }
-        }
-      }
-      placeFormat(cand, reserved.map((row) => row.slice()), m);
-      const s = penaltyScore(cand);
-      if (s < bestScore) {
-        bestScore = s;
-        bestGrid = cand;
-      }
-    }
-    return bestGrid;
-  }
-
-  /**
-   * Render a QR code directly onto a <canvas> element.
-   * @param {HTMLCanvasElement} canvas
-   * @param {string} text
-   * @param {number} [pixelSize=220]
-   */
-  function renderQrToCanvas(canvas, text, pixelSize = 220) {
-    const matrix = encodeQrMatrix(text);
-    const n = matrix.length;
-    const quiet = 4;
-    const total = n + quiet * 2;
-    const scale = Math.max(4, Math.floor(pixelSize / total));
-    const dim = total * scale;
-    canvas.width = dim;
-    canvas.height = dim;
-    canvas.style.width = `${dim}px`;
-    canvas.style.height = `${dim}px`;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, dim, dim);
-    ctx.fillStyle = '#000000';
-    for (let r = 0; r < n; r++) {
-      for (let c = 0; c < n; c++) {
-        if (matrix[r][c]) {
-          ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
-        }
-      }
-    }
-  }
-
   // --- src/core/md5.js ---
   /**
    * Pure-JS UTF-8 aware RFC 1321 MD5 implementation and Bilibili APP API signer.
@@ -1854,6 +150,501 @@
     return sp.toString();
   }
 
+  // --- src/core/gm.js ---
+  /**
+   * Tampermonkey GM_* API wrapper with optional test-bridge fallback
+   * (`window.__BILI_IP_GM_BRIDGE__`) so the compiled userscript runs identically
+   * in Tampermonkey and in Patchright E2E verification.
+   */
+  const pageWindow =
+    typeof unsafeWindow !== 'undefined'
+      ? unsafeWindow
+      : typeof window !== 'undefined'
+        ? window
+        : globalThis;
+
+  const MEMORY_STORE = new Map();
+
+  function getBridge() {
+    return pageWindow && pageWindow.__BILI_IP_GM_BRIDGE__ ? pageWindow.__BILI_IP_GM_BRIDGE__ : null;
+  }
+
+  /**
+   * Read persisted setting or cache value.
+   * @template T
+   * @param {string} key
+   * @param {T} defaultValue
+   * @returns {T}
+   */
+  function gmGet(key, defaultValue) {
+    const bridge = getBridge();
+    if (bridge && typeof bridge.getValue === 'function') {
+      const val = bridge.getValue(key);
+      return val === undefined ? defaultValue : val;
+    }
+    if (typeof GM_getValue === 'function') {
+      return GM_getValue(key, defaultValue);
+    }
+    return MEMORY_STORE.has(key) ? MEMORY_STORE.get(key) : defaultValue;
+  }
+
+  /**
+   * Persist setting or cache value.
+   * @param {string} key
+   * @param {unknown} value
+   */
+  function gmSet(key, value) {
+    if (key === SETTINGS_KEY) {
+      cachedSettings = null;
+    }
+    const bridge = getBridge();
+    if (bridge && typeof bridge.setValue === 'function') {
+      bridge.setValue(key, value);
+      return;
+    }
+    if (typeof GM_setValue === 'function') {
+      GM_setValue(key, value);
+      return;
+    }
+    MEMORY_STORE.set(key, value);
+  }
+
+  /**
+   * Inject CSS stylesheet into the page document.
+   * @param {string} css
+   */
+  function gmAddStyle(css) {
+    if (typeof GM_addStyle === 'function') {
+      GM_addStyle(css);
+      return;
+    }
+    if (typeof document !== 'undefined') {
+      const style = document.createElement('style');
+      style.textContent = css;
+      (document.head || document.documentElement).appendChild(style);
+    }
+  }
+
+  /**
+   * Register a Tampermonkey menu command.
+   * @param {string} title
+   * @param {() => void} callback
+   */
+  function gmRegisterMenu(title, callback) {
+    if (typeof GM_registerMenuCommand === 'function') {
+      GM_registerMenuCommand(title, callback);
+    }
+  }
+
+  /**
+   * Perform cross-origin HTTP request using GM_xmlhttpRequest or test bridge.
+   * Supports text/json/arraybuffer responseType.
+   * @param {{
+   *   method?: string,
+   *   url: string,
+   *   headers?: Record<string, string>,
+   *   data?: string | Uint8Array | ArrayBuffer,
+   *   responseType?: 'text' | 'json' | 'arraybuffer',
+   *   timeout?: number,
+   *   anonymous?: boolean,
+   * }} opts
+   * @returns {Promise<{ status: number, responseText: string, response: unknown, headers: string }>}
+   */
+  function gmRequest(opts) {
+    const bridge = getBridge();
+    if (bridge && typeof bridge.request === 'function') {
+      let payload = opts;
+      if (opts.data instanceof Uint8Array) {
+        let bin = '';
+        for (let i = 0; i < opts.data.length; i++) bin += String.fromCharCode(opts.data[i]);
+        payload = { ...opts, dataBase64: btoa(bin), data: undefined };
+      }
+      return Promise.resolve(bridge.request(payload)).then((res) => {
+        if (opts.responseType === 'arraybuffer' && res && typeof res.responseBase64 === 'string') {
+          const bin = atob(res.responseBase64);
+          const arr = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          return { ...res, response: arr.buffer };
+        }
+        return res;
+      });
+    }
+
+    return new Promise((resolve, reject) => {
+      if (typeof GM_xmlhttpRequest !== 'function') {
+        reject(new Error('GM_xmlhttpRequest is unavailable'));
+        return;
+      }
+      GM_xmlhttpRequest({
+        method: opts.method || 'GET',
+        url: opts.url,
+        headers: opts.headers || {},
+        data: opts.data,
+        responseType: opts.responseType || 'text',
+        timeout: opts.timeout || 15000,
+        anonymous: opts.anonymous !== undefined ? opts.anonymous : true,
+        onload(res) {
+          resolve({
+            status: res.status,
+            responseText: res.responseText || '',
+            response: res.response,
+            headers: res.responseHeaders || '',
+          });
+        },
+        onerror(err) {
+          reject(new Error(err?.error || 'GM_xmlhttpRequest network error'));
+        },
+        ontimeout() {
+          reject(new Error('GM_xmlhttpRequest timeout'));
+        },
+      });
+    });
+  }
+  const DEFAULT_SETTINGS = {
+    accessKey: '',
+    accessKeyAppKey: '783bbb7264451d82',
+    enableSpace: true,
+    enableHoverCard: true,
+    enableVideoDetail: true,
+    enableComments: true,
+    enableDynamic: true,
+  };
+
+  const SETTINGS_KEY = 'bili_ip_settings_v1';
+  let cachedSettings = null;
+  let cachedSettingsBridge = undefined;
+
+  /**
+   * Invalidate in-memory settings cache.
+   */
+  function invalidateSettingsCache() {
+    cachedSettings = null;
+    cachedSettingsBridge = undefined;
+  }
+
+  /**
+   * Load user configuration merged with defaults (memoized in memory to avoid
+   * repeated GM_getValue calls on hot paths like pointerover and comment rendering).
+   * @returns {typeof DEFAULT_SETTINGS}
+   */
+  function getSettings() {
+    const bridge = getBridge();
+    if (cachedSettings && cachedSettingsBridge === bridge) {
+      return cachedSettings;
+    }
+    const saved = gmGet(SETTINGS_KEY, null);
+    cachedSettingsBridge = bridge;
+    if (!saved || typeof saved !== 'object') {
+      cachedSettings = { ...DEFAULT_SETTINGS };
+      return cachedSettings;
+    }
+    cachedSettings = { ...DEFAULT_SETTINGS, ...saved };
+    return cachedSettings;
+  }
+
+  /**
+   * Persist partial configuration updates.
+   * @param {Partial<typeof DEFAULT_SETTINGS>} partial
+   * @returns {typeof DEFAULT_SETTINGS}
+   */
+  function saveSettings(partial) {
+    const next = { ...getSettings(), ...partial };
+    gmSet(SETTINGS_KEY, next);
+    cachedSettings = next;
+    cachedSettingsBridge = getBridge();
+    return next;
+  }
+
+  // --- src/core/location.js ---
+  /**
+   * IP location text normalization and ID extraction helpers.
+   */
+
+  const MARKER_RE = /(?:IP\s*属地|属地|发布于)\s*[：:\s]*/gi;
+  const IP_PREFIX_RE = /^IP\s*[：:\s]/i;
+  const IP_PREFIX_STRIP_RE = /^IP\s*[：:\s]*/i;
+  const SPLIT_RE = /[·•|｜]/;
+  const VIEW_SUFFIX_RE = /\s+\d+(?:\.\d+)?[万亿]?浏览.*$/;
+  const INVALID_LITERAL_RE = /^(?:null|undefined)$/i;
+  const DIGITS_ONLY_RE = /^\d+$/;
+  const NON_LOC_RE = /(?:浏览|阅读|点赞|评论|转发|编辑于|分钟前|小时前|天前|昨天|刚刚|\d{4}[-年/.]\d{1,2})/;
+  const BVID_RE = /BV1[0-9A-Za-z]{9}/;
+  const SPACE_MID_RE = /space\.bilibili\.com\/(\d+)/;
+
+  /**
+   * Normalize raw Bilibili IP location strings into clean region labels.
+   * E.g. "IP属地：广东" -> "广东", "发布于 浙江" -> "浙江".
+   * @param {unknown} raw
+   * @returns {string}
+   */
+  function normalizeLocation(raw) {
+    if (typeof raw !== 'string') return '';
+    let s = raw.trim();
+    if (!s) return '';
+
+    MARKER_RE.lastIndex = 0;
+    let lastEnd = -1;
+    let match;
+    while ((match = MARKER_RE.exec(s)) !== null) {
+      lastEnd = match.index + match[0].length;
+    }
+    if (lastEnd >= 0) {
+      s = s.slice(lastEnd).trim();
+    } else if (IP_PREFIX_RE.test(s)) {
+      s = s.replace(IP_PREFIX_STRIP_RE, '').trim();
+    }
+
+    s = s
+      .split(SPLIT_RE)[0]
+      .replace(VIEW_SUFFIX_RE, '')
+      .trim();
+
+    if (
+      !s ||
+      INVALID_LITERAL_RE.test(s) ||
+      DIGITS_ONLY_RE.test(s) ||
+      NON_LOC_RE.test(s)
+    ) {
+      return '';
+    }
+    return s;
+  }
+
+  /**
+   * Extract BV ID from a URL or text string.
+   * @param {unknown} str
+   * @returns {string | null}
+   */
+  function extractBvid(str) {
+    if (typeof str !== 'string' || !str) return null;
+    const m = str.match(BVID_RE);
+    return m ? m[0] : null;
+  }
+
+  /**
+   * Extract numeric user mid from a space URL or profile href.
+   * @param {unknown} url
+   * @returns {string | null}
+   */
+  function extractMidFromUrl(url) {
+    if (typeof url !== 'string' || !url) return null;
+    const m = url.match(SPACE_MID_RE);
+    return m ? m[1] : null;
+  }
+
+  // --- src/core/cache.js ---
+  /**
+   * Persistent TTL cache, in-flight promise deduplication, and rate-limited request queue.
+   */
+  const TTL_HOME_IP = 6 * 60 * 60 * 1000;
+  const TTL_VIDEO_IP = 7 * 24 * 60 * 60 * 1000;
+  const TTL_DYN_IP = 7 * 24 * 60 * 60 * 1000;
+
+  const CACHE_STORAGE_KEY = 'bili_ip_cache_v1';
+  const MAX_PERSISTED_ENTRIES = 600;
+  const DEFAULT_FLUSH_DELAY_MS = 1500;
+  class TtlCache {
+    /**
+     * @param {{ maxMemory?: number, persist?: boolean, flushDelayMs?: number }} [opts]
+     */
+    constructor(opts = {}) {
+      this.maxMemory = opts.maxMemory || 1200;
+      this.persist = opts.persist !== false;
+      this.flushDelayMs = opts.flushDelayMs !== undefined ? opts.flushDelayMs : DEFAULT_FLUSH_DELAY_MS;
+      this.mem = new Map();
+      this.loaded = false;
+      this._dirty = false;
+      this._flushTimer = null;
+      this._unloadHooked = false;
+    }
+
+    _bindUnloadFlush() {
+      if (!this.persist || this._unloadHooked) return;
+      this._unloadHooked = true;
+      const onFlush = () => {
+        if (this._dirty) this.flushNow();
+      };
+      if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+        window.addEventListener('pagehide', onFlush);
+      }
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', () => {
+          if (document.visibilityState === 'hidden') onFlush();
+        });
+      }
+    }
+
+    _ensureLoaded() {
+      if (this.loaded) return;
+      this.loaded = true;
+      if (!this.persist) return;
+      this._bindUnloadFlush();
+      const raw = gmGet(CACHE_STORAGE_KEY, null);
+      if (raw && typeof raw === 'object') {
+        const now = Date.now();
+        for (const [k, entry] of Object.entries(raw)) {
+          if (entry && typeof entry === 'object' && entry.exp > now) {
+            this.mem.set(k, entry);
+          }
+        }
+      }
+    }
+
+    _flush() {
+      if (!this.persist) return;
+      this._dirty = false;
+      const now = Date.now();
+      const obj = {};
+      const entries = [...this.mem.entries()].filter(([, e]) => e.exp > now);
+      const slice = entries.slice(-MAX_PERSISTED_ENTRIES);
+      for (const [k, e] of slice) {
+        obj[k] = e;
+      }
+      gmSet(CACHE_STORAGE_KEY, obj);
+    }
+
+    _scheduleFlush() {
+      if (!this.persist) return;
+      this._bindUnloadFlush();
+      this._dirty = true;
+      if (this.flushDelayMs <= 0) {
+        this._flush();
+        return;
+      }
+      if (this._flushTimer !== null) return;
+      this._flushTimer = setTimeout(() => {
+        this._flushTimer = null;
+        if (this._dirty) this._flush();
+      }, this.flushDelayMs);
+      if (typeof this._flushTimer?.unref === 'function') {
+        this._flushTimer.unref();
+      }
+    }
+
+    /**
+     * Immediately persist any pending dirty cache entries.
+     */
+    flushNow() {
+      if (this._flushTimer !== null) {
+        clearTimeout(this._flushTimer);
+        this._flushTimer = null;
+      }
+      if (this._dirty) {
+        this._flush();
+      }
+    }
+
+    /**
+     * @param {string} key
+     * @returns {unknown | undefined}
+     */
+    get(key) {
+      this._ensureLoaded();
+      const entry = this.mem.get(key);
+      if (!entry) return undefined;
+      if (entry.exp <= Date.now()) {
+        this.mem.delete(key);
+        return undefined;
+      }
+      // LRU touch
+      this.mem.delete(key);
+      this.mem.set(key, entry);
+      return entry.val;
+    }
+
+    /**
+     * @param {string} key
+     * @param {unknown} val
+     * @param {number} ttlMs
+     */
+    set(key, val, ttlMs) {
+      this._ensureLoaded();
+      if (this.mem.has(key)) this.mem.delete(key);
+      this.mem.set(key, { val, exp: Date.now() + ttlMs });
+      while (this.mem.size > this.maxMemory) {
+        const firstKey = this.mem.keys().next().value;
+        this.mem.delete(firstKey);
+      }
+      this._scheduleFlush();
+    }
+
+    clear() {
+      if (this._flushTimer !== null) {
+        clearTimeout(this._flushTimer);
+        this._flushTimer = null;
+      }
+      this._dirty = false;
+      this.mem.clear();
+      this.loaded = true;
+      if (this.persist) gmSet(CACHE_STORAGE_KEY, {});
+    }
+  }
+  class RequestQueue {
+    /**
+     * @param {{ concurrency?: number, intervalMs?: number }} [opts]
+     */
+    constructor(opts = {}) {
+      this.concurrency = opts.concurrency || 3;
+      this.intervalMs = opts.intervalMs || 140;
+      this.active = 0;
+      this.queue = [];
+      this.inFlight = new Map();
+      this.lastRunAt = 0;
+      this.backoffUntil = 0;
+    }
+
+    /**
+     * Deduplicate identical keys in-flight and schedule within concurrency/rate bounds.
+     * @template T
+     * @param {string} dedupeKey
+     * @param {() => Promise<T>} fn
+     * @returns {Promise<T>}
+     */
+    run(dedupeKey, fn) {
+      if (this.inFlight.has(dedupeKey)) {
+        return this.inFlight.get(dedupeKey);
+      }
+      const p = new Promise((resolve, reject) => {
+        this.queue.push({ fn, resolve, reject });
+        this._drain();
+      }).finally(() => {
+        this.inFlight.delete(dedupeKey);
+      });
+      this.inFlight.set(dedupeKey, p);
+      return p;
+    }
+
+    triggerBackoff(ms) {
+      this.backoffUntil = Math.max(this.backoffUntil, Date.now() + ms);
+    }
+
+    _drain() {
+      if (this.active >= this.concurrency || this.queue.length === 0) return;
+      const now = Date.now();
+      const waitMs = Math.max(0, this.backoffUntil - now, this.lastRunAt + this.intervalMs - now);
+      if (waitMs > 0) {
+        setTimeout(() => this._drain(), waitMs);
+        return;
+      }
+      const item = this.queue.shift();
+      if (!item) return;
+      this.active++;
+      this.lastRunAt = Date.now();
+      Promise.resolve()
+        .then(() => item.fn())
+        .then(
+          (res) => item.resolve(res),
+          (err) => item.reject(err)
+        )
+        .finally(() => {
+          this.active--;
+          this._drain();
+        });
+    }
+  }
+  const sharedCache = new TtlCache();
+  const apiQueue = new RequestQueue({ concurrency: 3, intervalMs: 140 });
+
   // --- src/core/protobuf.js ---
   /**
    * Minimal pure-JS Protobuf wire encoder/decoder for Bilibili gRPC
@@ -1887,8 +678,11 @@
   function pbBytes(fieldNo, bytes) {
     return pbConcat(pbVarint((fieldNo << 3) | 2), pbVarint(bytes.length), bytes);
   }
+
+  const textEncoder = new TextEncoder();
+  const textDecoder = new TextDecoder();
   function pbStr(fieldNo, str) {
-    return pbBytes(fieldNo, new TextEncoder().encode(str));
+    return pbBytes(fieldNo, textEncoder.encode(str));
   }
   function pbInt(fieldNo, val) {
     return pbConcat(pbVarint((fieldNo << 3) | 0), pbVarint(val));
@@ -1994,7 +788,7 @@
       const authorFields = pbDecodeFields(authorField.value);
       const locField = authorFields.find((f) => f.fieldNo === 14 && f.wireType === 2);
       if (locField) {
-        return new TextDecoder().decode(locField.value);
+        return textDecoder.decode(locField.value);
       }
     }
     return '';
@@ -2647,6 +1441,1625 @@
       location: loc,
       message: loc ? `验证成功，示例主页 IP：${loc}` : '接口返回成功，但未返回 space_tag 属地（请确认账号权限）',
     };
+  }
+
+  // --- src/core/hydration.js ---
+  /**
+   * SSR Hydration Gate to prevent mutating Bilibili DOM before Vue 2/3 finishes hydration.
+   *
+   * Bilibili video pages serve Vue 2 SSR markup (`#app[data-server-rendered="true"]`) and defer
+   * loading `video.*.js` (`__INITIAL_STATE__.insertScripts`). Mutating any descendant inside `#app`
+   * before `$mount('#app')` finishes triggers a hydration bailout -> `#app` rebuild -> duplicate
+   * `BiliHeader` initialization -> 64px blank `#biliMainHeader`.
+   */
+
+  const settledDocuments = new WeakSet();
+
+  function readVueMarker(obj) {
+    if (!obj || (typeof obj !== 'object' && typeof obj !== 'function')) return false;
+    return Boolean(obj.__vue__ || obj.__vue_app__ || obj.__vueParentComponent);
+  }
+
+  /**
+   * Check if a DOM node carries a mounted Vue 2 or Vue 3 instance.
+   * @param {any} node
+   * @returns {boolean}
+   */
+  function hasVueInstance(node) {
+    if (!node) return false;
+    if (readVueMarker(node)) return true;
+    if (node.wrappedJSObject && readVueMarker(node.wrappedJSObject)) return true;
+    return false;
+  }
+
+  /**
+   * Determine if `host` (or its SSR root `#app`) is still awaiting Vue hydration.
+   * Hard gate: returns `true` unconditionally while SSR markers or unmounted deferred scripts persist.
+   * @param {Element | null | undefined} host
+   * @param {Window | any} [win]
+   * @param {Document | any} [doc]
+   * @returns {boolean}
+   */
+  function isHostHydrating(
+    host,
+    win = pageWindow,
+    doc = typeof document !== 'undefined' ? document : null
+  ) {
+    if (!doc) return false;
+    if (settledDocuments.has(doc)) return false;
+
+    // 1) Host or any ancestor (including traversing ShadowRoot host boundaries) still has Vue 2 SSR marker
+    let node = host;
+    while (node) {
+      if (typeof node.getAttribute === 'function' && node.getAttribute('data-server-rendered') !== null) {
+        return true;
+      }
+      node = node.parentNode || node.host || null;
+    }
+
+    const app = typeof doc.getElementById === 'function' ? doc.getElementById('app') : null;
+    if (app && typeof app.getAttribute === 'function' && app.getAttribute('data-server-rendered') !== null) {
+      return true;
+    }
+
+    // 2) Deferred SSR pages (`__INITIAL_STATE__.insertScripts`) must have Vue mounted before DOM edits
+    const state = win?.__INITIAL_STATE__;
+    const isDeferredSsr = !!(state && Array.isArray(state.insertScripts) && state.insertScripts.length > 0);
+    if (isDeferredSsr && app) {
+      if (hasVueInstance(app) || hasVueInstance(app.firstElementChild)) {
+        return false;
+      }
+      node = host;
+      while (node) {
+        if (hasVueInstance(node)) return false;
+        node = node.parentNode || node.host || null;
+      }
+      return true;
+    }
+
+    return false;
+  }
+
+  /**
+   * Check document-level SSR hydration status.
+   * @param {Window | any} [win]
+   * @param {Document | any} [doc]
+   * @returns {boolean}
+   */
+  function isDocumentHydrating(
+    win = pageWindow,
+    doc = typeof document !== 'undefined' ? document : null
+  ) {
+    if (!doc) return false;
+    if (settledDocuments.has(doc)) return false;
+    const app = typeof doc.getElementById === 'function' ? doc.getElementById('app') : null;
+    if (app) {
+      return isHostHydrating(app, win, doc);
+    }
+    if (typeof doc.querySelector === 'function' && doc.querySelector('[data-server-rendered]')) {
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Create a lifecycle gate ensuring load + SSR hydration + brief post-hydration settle
+   * all complete before any DOM observers or badge injections run.
+   */
+  function createHydrationGate({
+    win = pageWindow,
+    doc = typeof document !== 'undefined' ? document : null,
+    postLoadWaitMs = 400,
+    settleMs = 600,
+    loadFallbackMs = 8000,
+    now = () => Date.now(),
+  } = {}) {
+    let pageLoadStamp = doc && doc.readyState === 'complete' ? 0 : -1;
+    let domReadyStamp = doc && doc.readyState && doc.readyState !== 'loading' ? now() : 0;
+    let hydratedAt = 0;
+
+    const onLoad = () => {
+      if (pageLoadStamp < 0) pageLoadStamp = now();
+    };
+    const onDomReady = () => {
+      if (domReadyStamp === 0) domReadyStamp = now();
+    };
+
+    if (pageLoadStamp < 0 && win && typeof win.addEventListener === 'function') {
+      win.addEventListener('load', onLoad, { once: true });
+    }
+    if (domReadyStamp === 0 && doc && typeof doc.addEventListener === 'function') {
+      doc.addEventListener('DOMContentLoaded', onDomReady, { once: true });
+    }
+
+    function markLoaded(ts = now()) {
+      pageLoadStamp = ts;
+    }
+
+    function markDomReady(ts = now()) {
+      domReadyStamp = ts;
+    }
+
+    function resetSettle() {
+      hydratedAt = 0;
+      if (doc) settledDocuments.delete(doc);
+    }
+
+    function canInject(host = null) {
+      if (doc && settledDocuments.has(doc)) {
+        return true;
+      }
+      if (isDocumentHydrating(win, doc) || (host && isHostHydrating(host, win, doc))) {
+        hydratedAt = 0;
+        return false;
+      }
+
+      const t = now();
+      const loadReady =
+        pageLoadStamp === 0 ||
+        (pageLoadStamp > 0 && t - pageLoadStamp >= postLoadWaitMs) ||
+        (domReadyStamp > 0 && t - domReadyStamp >= loadFallbackMs);
+
+      if (!loadReady) {
+        hydratedAt = 0;
+        return false;
+      }
+
+      if (hydratedAt === 0) {
+        hydratedAt = t;
+        return false;
+      }
+
+      const ready = t - hydratedAt >= settleMs;
+      if (ready && doc && !host) {
+        settledDocuments.add(doc);
+      }
+      return ready;
+    }
+
+    function whenReady(callback, pollMs = 200) {
+      if (canInject()) {
+        callback();
+        return () => {};
+      }
+
+      let timer = null;
+      let done = false;
+
+      const cleanup = () => {
+        if (timer !== null) {
+          clearInterval(timer);
+          timer = null;
+        }
+        if (win && typeof win.removeEventListener === 'function') {
+          win.removeEventListener('load', check);
+        }
+      };
+
+      const check = () => {
+        if (done) return;
+        if (canInject()) {
+          done = true;
+          cleanup();
+          callback();
+        }
+      };
+
+      timer = setInterval(check, pollMs);
+      if (win && typeof win.addEventListener === 'function') {
+        win.addEventListener('load', check, { once: true });
+      }
+
+      return () => {
+        done = true;
+        cleanup();
+      };
+    }
+
+    return {
+      markLoaded,
+      markDomReady,
+      resetSettle,
+      canInject,
+      whenReady,
+    };
+  }
+
+  // --- src/core/interceptor.js ---
+  /**
+   * Passive network interceptor (fetch & XMLHttpRequest at document-start)
+   * and structured in-memory store for:
+   * - Comments (reply_control.location indexed by rpid + composite fallback keys)
+   * - Videos (Related / Ranking / Popular / View pub_location)
+   * - Dynamics & Opus (dynId -> mid, bvid, pubLocationText, pubTime)
+   * - Hover Card user requests (/x/web-interface/card)
+   */
+
+  const MAX_REPLY_ENTRIES = 2500;
+  const MAX_VIDEO_ENTRIES = 1000;
+  const MAX_DYNAMIC_ENTRIES = 1000;
+
+  function boundedSet(map, key, value, maxSize) {
+    if (map.has(key)) map.delete(key);
+    map.set(key, value);
+    while (map.size > maxSize) {
+      const oldest = map.keys().next().value;
+      map.delete(oldest);
+    }
+  }
+
+  function normCommentText(txt) {
+    if (typeof txt !== 'string') return '';
+    return txt.replace(/\s+/g, '').slice(0, 24);
+  }
+
+  class PassiveStore {
+    constructor() {
+      this.replyById = new Map();
+      this.replyByMidText = new Map();
+      this.replyByMidTime = new Map();
+      this.videoLocations = new Map();
+      this.dynamics = new Map();
+      this.dynamicsByName = new Map();
+      this.lastHoverCardMid = null;
+      this.listeners = new Set();
+    }
+
+    clearReplies() {
+      this.replyById.clear();
+      this.replyByMidText.clear();
+      this.replyByMidTime.clear();
+    }
+
+    _recordDynamic(record) {
+      const prev = this.dynamics.get(record.id);
+      if (prev && prev.name && prev.name !== record.name) {
+        const oldBucket = this.dynamicsByName.get(prev.name);
+        if (oldBucket) {
+          oldBucket.delete(record.id);
+          if (oldBucket.size === 0) this.dynamicsByName.delete(prev.name);
+        }
+      }
+      if (this.dynamics.has(record.id)) this.dynamics.delete(record.id);
+      this.dynamics.set(record.id, record);
+      if (record.name) {
+        let bucket = this.dynamicsByName.get(record.name);
+        if (!bucket) {
+          bucket = new Set();
+          this.dynamicsByName.set(record.name, bucket);
+        }
+        bucket.add(record.id);
+      }
+      while (this.dynamics.size > MAX_DYNAMIC_ENTRIES) {
+        const oldestKey = this.dynamics.keys().next().value;
+        const oldestVal = this.dynamics.get(oldestKey);
+        this.dynamics.delete(oldestKey);
+        if (oldestVal?.name) {
+          const b = this.dynamicsByName.get(oldestVal.name);
+          if (b) {
+            b.delete(oldestKey);
+            if (b.size === 0) this.dynamicsByName.delete(oldestVal.name);
+          }
+        }
+      }
+    }
+
+    findDynamicByNameAndTime(nameText, timeText) {
+      if (!nameText) return null;
+      const bucket = this.dynamicsByName.get(nameText);
+      if (!bucket || bucket.size === 0) return null;
+      for (const id of bucket) {
+        const candidate = this.dynamics.get(id);
+        if (!candidate) continue;
+        if (
+          !timeText ||
+          !candidate.pubTime ||
+          timeText.includes(candidate.pubTime) ||
+          candidate.pubTime.includes(timeText)
+        ) {
+          return candidate;
+        }
+      }
+      return null;
+    }
+
+    onUpdate(fn) {
+      this.listeners.add(fn);
+      return () => this.listeners.delete(fn);
+    }
+
+    _emit(kind) {
+      for (const fn of this.listeners) {
+        try {
+          fn(kind);
+        } catch {
+          // isolate listener errors
+        }
+      }
+    }
+
+    ingestRepliesPayload(json) {
+      const data = json?.data;
+      if (!data || typeof data !== 'object') return false;
+      let count = 0;
+
+      const visit = (item) => {
+        if (!item || typeof item !== 'object') return;
+        const loc = normalizeLocation(item.reply_control?.location);
+        const rpid = item.rpid_str || (item.rpid ? String(item.rpid) : '');
+        const mid = item.mid ? String(item.mid) : '';
+        const msg = normCommentText(item.content?.message);
+        const timeDesc = (item.reply_control?.time_desc || '').trim();
+
+        if (loc) {
+          if (rpid) boundedSet(this.replyById, rpid, loc, MAX_REPLY_ENTRIES);
+          if (mid && msg) boundedSet(this.replyByMidText, `${mid}|${msg}`, loc, MAX_REPLY_ENTRIES);
+          if (mid && timeDesc) boundedSet(this.replyByMidTime, `${mid}|${timeDesc}`, loc, MAX_REPLY_ENTRIES);
+          count++;
+        }
+        if (Array.isArray(item.replies)) {
+          for (const sub of item.replies) visit(sub);
+        }
+      };
+
+      const lists = [data.replies, data.top_replies, data.hots];
+      if (data.top?.upper) lists.push([data.top.upper]);
+      if (data.root) lists.push([data.root]);
+      for (const list of lists) {
+        if (Array.isArray(list)) {
+          for (const item of list) visit(item);
+        }
+      }
+
+      if (count > 0) this._emit('reply');
+      return count > 0;
+    }
+
+    lookupReplyLocation({ rpid, mid, text, timeText }) {
+      if (rpid && this.replyById.has(String(rpid))) {
+        return this.replyById.get(String(rpid));
+      }
+      const midStr = mid ? String(mid) : '';
+      const normTxt = normCommentText(text);
+      if (midStr && normTxt) {
+        const k = `${midStr}|${normTxt}`;
+        if (this.replyByMidText.has(k)) return this.replyByMidText.get(k);
+      }
+      const tStr = (timeText || '').trim();
+      if (midStr && tStr) {
+        const k2 = `${midStr}|${tStr}`;
+        if (this.replyByMidTime.has(k2)) return this.replyByMidTime.get(k2);
+      }
+      return '';
+    }
+
+    recordVideoLocation(bvid, rawLocation) {
+      const loc = normalizeLocation(rawLocation);
+      if (!bvid || !loc) return;
+      boundedSet(this.videoLocations, bvid, loc, MAX_VIDEO_ENTRIES);
+      sharedCache.set(`vid:${bvid}`, loc, TTL_VIDEO_IP);
+    }
+
+    getVideoLocation(bvid) {
+      if (!bvid) return '';
+      if (this.videoLocations.has(bvid)) return this.videoLocations.get(bvid);
+      const c = sharedCache.get(`vid:${bvid}`);
+      return typeof c === 'string' ? c : '';
+    }
+
+    ingestVideoPayload(url, json) {
+      const data = json?.data;
+      if (!data) return false;
+      let updated = false;
+      const ingestItem = (v) => {
+        if (!v || typeof v !== 'object') return;
+        if (v.bvid && v.pub_location) {
+          this.recordVideoLocation(v.bvid, v.pub_location);
+          updated = true;
+        }
+      };
+      if (url.includes('/view/detail')) {
+        ingestItem(data.View);
+        if (Array.isArray(data.Related)) {
+          for (const r of data.Related) ingestItem(r);
+        }
+      } else if (url.includes('/ranking') || url.includes('/popular')) {
+        const list = data.list || [];
+        if (Array.isArray(list)) {
+          for (const r of list) ingestItem(r);
+        }
+      } else {
+        ingestItem(data);
+      }
+      if (updated) this._emit('video');
+      return updated;
+    }
+
+    ingestDynamicPayload(json) {
+      const data = json?.data;
+      if (!data) return false;
+      let updated = false;
+
+      const visitDyn = (item) => {
+        if (!item || typeof item !== 'object') return;
+        const id = item.id_str ? String(item.id_str) : '';
+        const auth = item.modules?.module_author;
+        const major = item.modules?.module_dynamic?.major;
+        const bvid =
+          major?.archive?.bvid ||
+          extractBvid(major?.archive?.jump_url) ||
+          extractBvid(major?.opus?.jump_url) ||
+          null;
+        const pubLoc = normalizeLocation(auth?.pub_location_text);
+
+        if (id) {
+          this._recordDynamic({
+            id,
+            type: item.type || '',
+            mid: auth?.mid ? String(auth.mid) : '',
+            name: auth?.name || '',
+            pubTime: (auth?.pub_time || '').trim(),
+            pubAction: (auth?.pub_action || '').trim(),
+            pubLocationText: pubLoc,
+            bvid,
+          });
+          updated = true;
+        }
+        if (item.orig) visitDyn(item.orig);
+      };
+
+      if (Array.isArray(data.items)) {
+        for (const it of data.items) visitDyn(it);
+      }
+      if (data.item) visitDyn(data.item);
+
+      if (updated) this._emit('dynamic');
+      return updated;
+    }
+
+    ingestUrlAndJson(url, json) {
+      if (!url || !json || typeof json !== 'object') return;
+      if (url.includes('/x/v2/reply/')) {
+        this.ingestRepliesPayload(json);
+      } else if (
+        url.includes('/x/web-interface/view') ||
+        url.includes('/x/web-interface/ranking') ||
+        url.includes('/x/web-interface/popular')
+      ) {
+        this.ingestVideoPayload(url, json);
+      } else if (url.includes('/x/polymer/web-dynamic/')) {
+        this.ingestDynamicPayload(json);
+      }
+    }
+
+    trackRequestUrl(url) {
+      if (typeof url !== 'string') return;
+      if (url.includes('/x/web-interface/card')) {
+        const m = url.match(/[?&]mid=(\d+)/);
+        if (m) {
+          this.lastHoverCardMid = m[1];
+          this._emit('hover');
+        }
+      }
+    }
+  }
+  const passiveStore = new PassiveStore();
+
+  let interceptorInstalled = false;
+
+  function shouldInspectUrl(url) {
+    if (typeof url !== 'string') return false;
+    const s = getSettings();
+    if (url.includes('/x/v2/reply/')) return Boolean(s.enableComments);
+    if (
+      url.includes('/x/web-interface/view') ||
+      url.includes('/x/web-interface/ranking') ||
+      url.includes('/x/web-interface/popular')
+    ) {
+      return Boolean(s.enableVideoDetail || s.enableDynamic);
+    }
+    if (url.includes('/x/polymer/web-dynamic/')) return Boolean(s.enableDynamic);
+    if (url.includes('/x/web-interface/card')) return Boolean(s.enableHoverCard);
+    return false;
+  }
+
+  /**
+   * Hook fetch and XMLHttpRequest on `pageWindow` at `document-start`.
+   */
+  function installInterceptor() {
+    if (interceptorInstalled || !pageWindow) return;
+    interceptorInstalled = true;
+
+    // Hook fetch
+    const origFetch = pageWindow.fetch;
+    if (typeof origFetch === 'function') {
+      pageWindow.fetch = function patchedFetch(input, init) {
+        const url = typeof input === 'string' ? input : input?.url || '';
+        if (shouldInspectUrl(url)) {
+          passiveStore.trackRequestUrl(url);
+        }
+        const p = origFetch.apply(this, arguments);
+        if (shouldInspectUrl(url)) {
+          p.then((resp) => {
+            if (!resp || typeof resp.clone !== 'function') return;
+            resp
+              .clone()
+              .json()
+              .then((json) => passiveStore.ingestUrlAndJson(url, json))
+              .catch(() => {});
+          }).catch(() => {});
+        }
+        return p;
+      };
+    }
+
+    // Hook XMLHttpRequest
+    const XHR = pageWindow.XMLHttpRequest;
+    if (XHR && XHR.prototype) {
+      const origOpen = XHR.prototype.open;
+      const origSend = XHR.prototype.send;
+      XHR.prototype.open = function patchedOpen(_method, url) {
+        this.__biliIpUrl = typeof url === 'string' ? url : String(url || '');
+        return origOpen.apply(this, arguments);
+      };
+      XHR.prototype.send = function patchedSend() {
+        const url = this.__biliIpUrl || '';
+        if (shouldInspectUrl(url)) {
+          passiveStore.trackRequestUrl(url);
+          this.addEventListener('load', () => {
+            try {
+              if (this.responseType === '' || this.responseType === 'text') {
+                const json = JSON.parse(this.responseText);
+                passiveStore.ingestUrlAndJson(url, json);
+              } else if (this.responseType === 'json' && this.response) {
+                passiveStore.ingestUrlAndJson(url, this.response);
+              }
+            } catch {
+              // ignore non-JSON responses
+            }
+          });
+        }
+        return origSend.apply(this, arguments);
+      };
+    }
+  }
+
+  // --- src/ui/styles.js ---
+  /**
+   * Native Bilibili-aligned plain metadata styles for IP属地 display and Shadow DOM injection.
+   */
+  const BILI_IP_COMMENT_SHADOW_CSS = `
+  .bili-ip-badge {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    margin-left: 10px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text3, #9499a0);
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 18px;
+    letter-spacing: 0;
+    vertical-align: baseline;
+    white-space: nowrap;
+    user-select: none;
+    flex-shrink: 0;
+  }
+  :host([dark]) .bili-ip-badge {
+    color: var(--text3, #757a81);
+  }
+  @media (prefers-color-scheme: dark) {
+    .bili-ip-badge {
+      color: var(--text3, #757a81);
+    }
+  }
+  `;
+  const BILI_IP_CARD_SHADOW_CSS = `
+  .bili-ip-badge {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text3, #9499a0);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 18px;
+    white-space: nowrap;
+    user-select: none;
+    flex-shrink: 0;
+  }
+  .bili-ip-card-meta {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    margin: 8px 0 4px 0;
+    padding: 0;
+    background: transparent;
+    border: none;
+    box-sizing: border-box;
+  }
+  .bili-ip-card-meta .bili-ip-badge--card-row {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    max-width: 100%;
+    height: 18px;
+    line-height: 18px;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--text2, #61666d);
+    transition: color 0.15s ease;
+  }
+  .bili-ip-card-meta .bili-ip-card__icon {
+    display: inline-block;
+    flex-shrink: 0;
+    margin: 0 6px 0 0;
+    color: currentColor;
+  }
+  .bili-ip-card-meta .bili-ip-card__text {
+    color: var(--text2, #61666d);
+    line-height: 18px;
+  }
+  .bili-ip-card-meta .bili-ip-card__text--muted {
+    color: var(--text3, #9499a0);
+  }
+  .bili-ip-card-meta .bili-ip-card__text--auth {
+    color: var(--text2, #61666d);
+  }
+  .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--empty {
+    color: var(--text3, #9499a0);
+  }
+  .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth {
+    cursor: pointer;
+  }
+  .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover,
+  .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover .bili-ip-card__text {
+    color: #00aeec;
+  }
+  .bili-ip-card-meta .bili-ip-card-uid {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    max-width: 100%;
+    height: 18px;
+    line-height: 18px;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    border: none;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--text3, #9499a0);
+    cursor: pointer;
+    user-select: text;
+    white-space: nowrap;
+    transition: color 0.15s ease;
+  }
+  .bili-ip-card-meta .bili-ip-card-uid:hover {
+    color: #00aeec;
+  }
+  .bili-ip-card-meta .bili-ip-card-uid__text {
+    line-height: 18px;
+    font-variant-numeric: tabular-nums;
+  }
+  .bili-ip-card-meta .bili-ip-card-uid__copied {
+    margin-left: 6px;
+    font-size: 11px;
+    color: #00aeec;
+  }
+  .bili-ip-skeleton {
+    display: inline-block;
+    width: 38px;
+    height: 11px;
+    border-radius: 3px;
+    vertical-align: middle;
+    background: linear-gradient(
+      90deg,
+      rgba(148, 153, 160, 0.16) 25%,
+      rgba(148, 153, 160, 0.32) 50%,
+      rgba(148, 153, 160, 0.16) 75%
+    );
+    background-size: 200% 100%;
+    animation: bili-ip-shimmer 1.2s ease-in-out infinite;
+  }
+  .bili-ip-skeleton--card {
+    width: 38px;
+    height: 10px;
+  }
+  @keyframes bili-ip-shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .bili-ip-skeleton { animation: none; }
+  }
+  :host([dark]) .bili-ip-skeleton {
+    background: linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.08) 25%,
+      rgba(255, 255, 255, 0.18) 50%,
+      rgba(255, 255, 255, 0.08) 75%
+    );
+    background-size: 200% 100%;
+  }
+  :host([dark]) .bili-ip-card-meta .bili-ip-badge--card-row,
+  :host([dark]) .bili-ip-card-meta .bili-ip-card__text {
+    color: var(--text2, #a2a7ae);
+  }
+  :host([dark]) .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--empty,
+  :host([dark]) .bili-ip-card-meta .bili-ip-card__text--muted,
+  :host([dark]) .bili-ip-card-meta .bili-ip-card-uid {
+    color: var(--text3, #757a81);
+  }
+  :host([dark]) .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover,
+  :host([dark]) .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover .bili-ip-card__text,
+  :host([dark]) .bili-ip-card-meta .bili-ip-card-uid:hover {
+    color: #36b9ec;
+  }
+  `;
+  const BILI_IP_BADGE_CSS = `
+  /* Default inline metadata (comments, sub-replies, dynamic/opus timestamps) */
+  .bili-ip-badge {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    margin-left: 10px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: var(--text3, #9499a0);
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 18px;
+    letter-spacing: 0;
+    vertical-align: baseline;
+    white-space: nowrap;
+    user-select: none;
+    flex-shrink: 0;
+  }
+
+  /* Video detail metadata bar (.video-info-detail-list / .pubdate-ip) */
+  .bili-ip-badge--video-meta {
+    margin-left: 12px;
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--text3, #9499a0);
+  }
+
+  /* Auth prompt styling (compact inline) */
+  .bili-ip-badge--auth {
+    cursor: pointer;
+    color: var(--text3, #9499a0);
+    transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
+  }
+
+  .bili-ip-badge--auth:hover {
+    color: #00aeec;
+  }
+
+  /* Space header banner pill */
+  .bili-ip-badge--banner {
+    background: rgba(0, 0, 0, 0.34);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    color: rgba(255, 255, 255, 0.90);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 4px;
+    padding: 1px 7px;
+    margin-left: 8px;
+    font-size: 12px;
+    line-height: 18px;
+  }
+
+  .bili-ip-badge--banner.bili-ip-badge--auth {
+    background: rgba(0, 0, 0, 0.26);
+    color: rgba(255, 255, 255, 0.85);
+    border: 1px dashed rgba(255, 255, 255, 0.34);
+  }
+
+  .bili-ip-badge--banner.bili-ip-badge--auth:hover {
+    background: rgba(0, 174, 236, 0.22);
+    border-color: rgba(35, 173, 229, 0.72);
+    color: #ffffff;
+  }
+
+  /* Hover Card Bilibili-App-aligned frameless [IP] + [UID] metadata rows (fixed height prevents layout bounce) */
+  .bili-ip-card-meta {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    margin: 8px 0 4px 0;
+    padding: 0;
+    background: transparent;
+    border: none;
+    box-sizing: border-box;
+  }
+
+  .user-card-m-exp .info .bili-ip-card-meta {
+    margin: 6px 0 6px 0;
+  }
+
+  .bili-ip-card-meta .bili-ip-badge--card-row {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    max-width: 100%;
+    height: 18px;
+    line-height: 18px;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    border: none;
+    border-radius: 0;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--text2, #61666d);
+    transition: color 0.15s ease;
+  }
+
+  .bili-ip-card-meta .bili-ip-card__icon {
+    display: inline-block;
+    flex-shrink: 0;
+    margin: 0 6px 0 0;
+    color: currentColor;
+  }
+
+  .bili-ip-card-meta .bili-ip-card__text {
+    color: var(--text2, #61666d);
+    line-height: 18px;
+  }
+
+  .bili-ip-card-meta .bili-ip-card__text--muted {
+    color: var(--text3, #9499a0);
+  }
+
+  .bili-ip-card-meta .bili-ip-card__text--auth {
+    color: var(--text2, #61666d);
+  }
+
+  .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--empty {
+    color: var(--text3, #9499a0);
+  }
+
+  .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth {
+    cursor: pointer;
+  }
+
+  .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover,
+  .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover .bili-ip-card__text {
+    color: #00aeec;
+  }
+
+  .bili-ip-card-meta .bili-ip-card-uid {
+    display: inline-flex;
+    align-items: center;
+    width: fit-content;
+    max-width: 100%;
+    height: 18px;
+    line-height: 18px;
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    border: none;
+    font-size: 12px;
+    font-weight: 400;
+    color: var(--text3, #9499a0);
+    cursor: pointer;
+    user-select: text;
+    white-space: nowrap;
+    transition: color 0.15s ease;
+  }
+
+  .bili-ip-card-meta .bili-ip-card-uid:hover {
+    color: #00aeec;
+  }
+
+  .bili-ip-card-meta .bili-ip-card-uid__text {
+    line-height: 18px;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .bili-ip-card-meta .bili-ip-card-uid__copied {
+    margin-left: 6px;
+    font-size: 11px;
+    color: #00aeec;
+  }
+
+  .bili-ip-skeleton--card {
+    width: 38px;
+    height: 10px;
+  }
+
+  @keyframes bili-ip-shimmer {
+    0% { background-position: 200% 0; }
+    100% { background-position: -200% 0; }
+  }
+
+  .bili-ip-loading-label {
+    color: var(--text3, #9499a0);
+  }
+
+  .bili-ip-skeleton {
+    display: inline-block;
+    width: 38px;
+    height: 11px;
+    border-radius: 3px;
+    vertical-align: middle;
+    background: linear-gradient(
+      90deg,
+      rgba(148, 153, 160, 0.16) 25%,
+      rgba(148, 153, 160, 0.32) 50%,
+      rgba(148, 153, 160, 0.16) 75%
+    );
+    background-size: 200% 100%;
+    animation: bili-ip-shimmer 1.2s ease-in-out infinite;
+  }
+
+  .bili-ip-skeleton--inline {
+    width: 28px;
+    height: 11px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .bili-ip-skeleton {
+      animation: none;
+    }
+  }
+
+  /* Navbar self avatar hover popover inline coins-row item */
+  .bili-header .avatar-panel-popover .coins-item,
+  .avatar-panel-popover .coins-item {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+
+  .bili-header .avatar-panel-popover .bili-ip-badge--popover-row,
+  .avatar-panel-popover .bili-ip-badge--popover-row {
+    display: inline-flex;
+    align-items: center;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    border: none;
+    font-size: 12px;
+    line-height: 19.2px;
+    font-weight: 400;
+    white-space: nowrap;
+  }
+
+  .bili-header .avatar-panel-popover .bili-ip-popover__label,
+  .avatar-panel-popover .bili-ip-popover__label {
+    display: inline-block;
+    color: var(--text3, #9499a0);
+    margin: 0 5px 0 0;
+  }
+
+  .bili-header .avatar-panel-popover .bili-ip-popover__val,
+  .avatar-panel-popover .bili-ip-popover__val {
+    display: inline-block;
+    color: var(--text1, #18191c);
+    margin: 0;
+  }
+
+  .bili-header .avatar-panel-popover .bili-ip-badge--popover-row.bili-ip-badge--auth,
+  .avatar-panel-popover .bili-ip-badge--popover-row.bili-ip-badge--auth {
+    cursor: pointer;
+  }
+
+  .bili-header .avatar-panel-popover .bili-ip-badge--popover-row.bili-ip-badge--auth:hover .bili-ip-popover__label,
+  .bili-header .avatar-panel-popover .bili-ip-badge--popover-row.bili-ip-badge--auth:hover .bili-ip-popover__val,
+  .avatar-panel-popover .bili-ip-badge--popover-row.bili-ip-badge--auth:hover .bili-ip-popover__label,
+  .avatar-panel-popover .bili-ip-badge--popover-row.bili-ip-badge--auth:hover .bili-ip-popover__val {
+    color: #00aeec;
+  }
+
+  .bili-ip-space-header-slot {
+    display: inline-flex;
+    align-items: center;
+    margin-left: 8px;
+  }
+
+  /* Dark theme support */
+  html.night-mode .bili-ip-badge:not(.bili-ip-badge--banner),
+  html[data-theme="dark"] .bili-ip-badge:not(.bili-ip-badge--banner),
+  html.bili_dark .bili-ip-badge:not(.bili-ip-badge--banner),
+  :host([dark]) .bili-ip-badge:not(.bili-ip-badge--banner) {
+    color: var(--text3, #757a81);
+  }
+
+  html.night-mode .bili-header .avatar-panel-popover .bili-ip-popover__label,
+  html[data-theme="dark"] .bili-header .avatar-panel-popover .bili-ip-popover__label,
+  html.bili_dark .bili-header .avatar-panel-popover .bili-ip-popover__label,
+  :host([dark]) .bili-header .avatar-panel-popover .bili-ip-popover__label,
+  html.night-mode .avatar-panel-popover .bili-ip-popover__label,
+  html[data-theme="dark"] .avatar-panel-popover .bili-ip-popover__label,
+  html.bili_dark .avatar-panel-popover .bili-ip-popover__label,
+  :host([dark]) .avatar-panel-popover .bili-ip-popover__label {
+    color: var(--text3, #757a81);
+  }
+
+  html.night-mode .bili-header .avatar-panel-popover .bili-ip-popover__val,
+  html[data-theme="dark"] .bili-header .avatar-panel-popover .bili-ip-popover__val,
+  html.bili_dark .bili-header .avatar-panel-popover .bili-ip-popover__val,
+  :host([dark]) .bili-header .avatar-panel-popover .bili-ip-popover__val,
+  html.night-mode .avatar-panel-popover .bili-ip-popover__val,
+  html[data-theme="dark"] .avatar-panel-popover .bili-ip-popover__val,
+  html.bili_dark .avatar-panel-popover .bili-ip-popover__val,
+  :host([dark]) .avatar-panel-popover .bili-ip-popover__val {
+    color: var(--text1, #e7e9eb);
+  }
+
+  html.night-mode .bili-ip-skeleton,
+  html[data-theme="dark"] .bili-ip-skeleton,
+  html.bili_dark .bili-ip-skeleton,
+  :host([dark]) .bili-ip-skeleton {
+    background: linear-gradient(
+      90deg,
+      rgba(255, 255, 255, 0.08) 25%,
+      rgba(255, 255, 255, 0.18) 50%,
+      rgba(255, 255, 255, 0.08) 75%
+    );
+    background-size: 200% 100%;
+  }
+
+  html.night-mode .bili-ip-card-meta .bili-ip-badge--card-row,
+  html[data-theme="dark"] .bili-ip-card-meta .bili-ip-badge--card-row,
+  html.bili_dark .bili-ip-card-meta .bili-ip-badge--card-row,
+  :host([dark]) .bili-ip-card-meta .bili-ip-badge--card-row,
+  html.night-mode .bili-ip-card-meta .bili-ip-card__text,
+  html[data-theme="dark"] .bili-ip-card-meta .bili-ip-card__text,
+  html.bili_dark .bili-ip-card-meta .bili-ip-card__text,
+  :host([dark]) .bili-ip-card-meta .bili-ip-card__text {
+    color: var(--text2, #a2a7ae);
+  }
+
+  html.night-mode .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--empty,
+  html[data-theme="dark"] .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--empty,
+  html.bili_dark .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--empty,
+  :host([dark]) .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--empty,
+  html.night-mode .bili-ip-card-meta .bili-ip-card__text--muted,
+  html[data-theme="dark"] .bili-ip-card-meta .bili-ip-card__text--muted,
+  html.bili_dark .bili-ip-card-meta .bili-ip-card__text--muted,
+  :host([dark]) .bili-ip-card-meta .bili-ip-card__text--muted,
+  html.night-mode .bili-ip-card-meta .bili-ip-card-uid,
+  html[data-theme="dark"] .bili-ip-card-meta .bili-ip-card-uid,
+  html.bili_dark .bili-ip-card-meta .bili-ip-card-uid,
+  :host([dark]) .bili-ip-card-meta .bili-ip-card-uid {
+    color: var(--text3, #757a81);
+  }
+
+  html.night-mode .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover,
+  html[data-theme="dark"] .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover,
+  html.bili_dark .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover,
+  :host([dark]) .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover,
+  html.night-mode .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover .bili-ip-card__text,
+  html[data-theme="dark"] .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover .bili-ip-card__text,
+  html.bili_dark .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover .bili-ip-card__text,
+  :host([dark]) .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover .bili-ip-card__text,
+  html.night-mode .bili-ip-card-meta .bili-ip-card-uid:hover,
+  html[data-theme="dark"] .bili-ip-card-meta .bili-ip-card-uid:hover,
+  html.bili_dark .bili-ip-card-meta .bili-ip-card-uid:hover,
+  :host([dark]) .bili-ip-card-meta .bili-ip-card-uid:hover {
+    color: #36b9ec;
+  }
+
+  html.night-mode .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
+  html[data-theme="dark"] .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
+  html.bili_dark .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
+  :host([dark]) .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover {
+    color: #36b9ec;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    .bili-ip-badge:not(.bili-ip-badge--banner) {
+      color: var(--text3, #757a81);
+    }
+    .bili-header .avatar-panel-popover .bili-ip-popover__label,
+    .avatar-panel-popover .bili-ip-popover__label {
+      color: var(--text3, #757a81);
+    }
+    .bili-header .avatar-panel-popover .bili-ip-popover__val,
+    .avatar-panel-popover .bili-ip-popover__val {
+      color: var(--text1, #e7e9eb);
+    }
+    .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover {
+      color: #36b9ec;
+    }
+  }
+  `;
+
+  let globalInjected = false;
+  const styledShadows = new WeakMap();
+  const sharedSheets = new Map();
+
+  function getShadowCssByVariant(variant) {
+    if (variant === 'comment') return BILI_IP_COMMENT_SHADOW_CSS;
+    if (variant === 'card') return BILI_IP_CARD_SHADOW_CSS;
+    return BILI_IP_BADGE_CSS;
+  }
+
+  function getSharedStyleSheet(variant) {
+    if (sharedSheets.has(variant)) return sharedSheets.get(variant);
+    let sheet = null;
+    try {
+      const SheetCtor =
+        (pageWindow && typeof pageWindow.CSSStyleSheet === 'function' && pageWindow.CSSStyleSheet) ||
+        (typeof CSSStyleSheet === 'function' ? CSSStyleSheet : null);
+      if (SheetCtor) {
+        const s = new SheetCtor();
+        if (typeof s.replaceSync === 'function') {
+          s.replaceSync(getShadowCssByVariant(variant));
+          sheet = s;
+        }
+      }
+    } catch {
+      sheet = null;
+    }
+    sharedSheets.set(variant, sheet);
+    return sheet;
+  }
+  function injectGlobalStyle() {
+    if (globalInjected) return;
+    globalInjected = true;
+    gmAddStyle(BILI_IP_BADGE_CSS);
+  }
+
+  /**
+   * Ensure badge CSS is injected inside an open ShadowRoot.
+   * Prefers Constructable Stylesheets (`adoptedStyleSheets`) so hundreds of comment
+   * ShadowRoots share a single parsed CSSStyleSheet instance with zero CSS duplication.
+   * @param {ShadowRoot | null | undefined} shadowRoot
+   * @param {'comment' | 'card' | 'full'} [variant]
+   */
+  function ensureShadowStyle(shadowRoot, variant = 'full') {
+    if (!shadowRoot) return;
+    const applied = styledShadows.get(shadowRoot);
+    if (applied === variant || applied === 'full') return;
+    styledShadows.set(shadowRoot, variant);
+
+    try {
+      if (Array.isArray(shadowRoot.adoptedStyleSheets)) {
+        const sheet = getSharedStyleSheet(variant);
+        if (sheet) {
+          if (!shadowRoot.adoptedStyleSheets.includes(sheet)) {
+            shadowRoot.adoptedStyleSheets = [...shadowRoot.adoptedStyleSheets, sheet];
+          }
+          return;
+        }
+      }
+    } catch {
+      // fallback to <style> injection when adoptedStyleSheets is restricted
+    }
+
+    try {
+      const style = document.createElement('style');
+      style.setAttribute('data-bili-ip-style', variant);
+      style.textContent = getShadowCssByVariant(variant);
+      shadowRoot.appendChild(style);
+    } catch {
+      // ignore closed/read-only shadow roots
+    }
+  }
+
+  // --- src/core/qr.js ---
+  /**
+   * Self-contained pure-JS QR code generator (Byte mode, ECC Level M, Versions 1..10)
+   * rendering directly to an HTMLCanvasElement.
+   * Avoids any third-party QR image CDN requests.
+   */
+
+  // GF(256) with primitive polynomial x^8 + x^4 + x^3 + x^2 + 1 (0x11d)
+  const GF_EXP = new Uint8Array(512);
+  const GF_LOG = new Uint8Array(256);
+  {
+    let x = 1;
+    for (let i = 0; i < 255; i++) {
+      GF_EXP[i] = x;
+      GF_LOG[x] = i;
+      x <<= 1;
+      if (x & 0x100) x ^= 0x11d;
+    }
+    for (let i = 255; i < 512; i++) {
+      GF_EXP[i] = GF_EXP[i - 255];
+    }
+  }
+
+  function gfMul(a, b) {
+    if (a === 0 || b === 0) return 0;
+    return GF_EXP[GF_LOG[a] + GF_LOG[b]];
+  }
+
+  function rsGeneratorPoly(degree) {
+    let poly = new Uint8Array([1]);
+    for (let i = 0; i < degree; i++) {
+      const next = new Uint8Array(poly.length + 1);
+      const factor = GF_EXP[i];
+      for (let j = 0; j < poly.length; j++) {
+        next[j] ^= poly[j];
+        next[j + 1] ^= gfMul(poly[j], factor);
+      }
+      poly = next;
+    }
+    return poly;
+  }
+
+  function rsEncode(data, ecCount) {
+    const gen = rsGeneratorPoly(ecCount);
+    const res = new Uint8Array(data.length + ecCount);
+    res.set(data, 0);
+    for (let i = 0; i < data.length; i++) {
+      const coef = res[i];
+      if (coef !== 0) {
+        for (let j = 0; j < gen.length; j++) {
+          res[i + j] ^= gfMul(gen[j], coef);
+        }
+      }
+    }
+    return res.subarray(data.length);
+  }
+
+  // Version specs for ECC Level M: [version, totalDataCodewords, ecPerBlock, blocksG1, dataPerG1, blocksG2, dataPerG2, alignCoords]
+  const QR_M_SPECS = [
+    [1, 16, 10, 1, 16, 0, 0, []],
+    [2, 28, 16, 1, 28, 0, 0, [6, 18]],
+    [3, 44, 26, 1, 44, 0, 0, [6, 22]],
+    [4, 64, 18, 2, 32, 0, 0, [6, 26]],
+    [5, 86, 24, 2, 43, 0, 0, [6, 30]],
+    [6, 108, 16, 4, 27, 0, 0, [6, 34]],
+    [7, 124, 18, 4, 31, 0, 0, [6, 22, 38]],
+    [8, 154, 22, 2, 38, 2, 39, [6, 24, 42]],
+    [9, 182, 22, 3, 36, 2, 37, [6, 26, 46]],
+    [10, 216, 26, 4, 43, 1, 44, [6, 28, 50]],
+  ];
+
+  function chooseSpec(byteLen) {
+    for (const spec of QR_M_SPECS) {
+      const version = spec[0];
+      const totalData = spec[1];
+      const countBits = version <= 9 ? 8 : 16;
+      const totalBits = 4 + countBits + byteLen * 8;
+      if (totalBits <= totalData * 8) {
+        return spec;
+      }
+    }
+    throw new Error('QR payload too long for versions 1-10');
+  }
+
+  function buildCodewords(bytes, spec) {
+    const [version, totalData, ecPerBlock, b1, d1, b2, d2] = spec;
+    const bits = [];
+    const pushBits = (val, len) => {
+      for (let i = len - 1; i >= 0; i--) {
+        bits.push((val >>> i) & 1);
+      }
+    };
+    pushBits(0b0100, 4); // Byte mode
+    pushBits(bytes.length, version <= 9 ? 8 : 16);
+    for (const b of bytes) pushBits(b, 8);
+    const maxBits = totalData * 8;
+    for (let i = 0; i < 4 && bits.length < maxBits; i++) bits.push(0);
+    while (bits.length % 8 !== 0) bits.push(0);
+
+    const dataBytes = [];
+    for (let i = 0; i < bits.length; i += 8) {
+      let val = 0;
+      for (let j = 0; j < 8; j++) val = (val << 1) | bits[i + j];
+      dataBytes.push(val);
+    }
+    const pads = [0xec, 0x11];
+    let pIdx = 0;
+    while (dataBytes.length < totalData) {
+      dataBytes.push(pads[pIdx % 2]);
+      pIdx++;
+    }
+
+    const dataBlocks = [];
+    const ecBlocks = [];
+    let offset = 0;
+    for (let i = 0; i < b1; i++) {
+      const blk = new Uint8Array(dataBytes.slice(offset, offset + d1));
+      offset += d1;
+      dataBlocks.push(blk);
+      ecBlocks.push(rsEncode(blk, ecPerBlock));
+    }
+    for (let i = 0; i < b2; i++) {
+      const blk = new Uint8Array(dataBytes.slice(offset, offset + d2));
+      offset += d2;
+      dataBlocks.push(blk);
+      ecBlocks.push(rsEncode(blk, ecPerBlock));
+    }
+
+    const out = [];
+    const maxDataLen = Math.max(d1, d2);
+    for (let i = 0; i < maxDataLen; i++) {
+      for (const blk of dataBlocks) {
+        if (i < blk.length) out.push(blk[i]);
+      }
+    }
+    for (let i = 0; i < ecPerBlock; i++) {
+      for (const ec of ecBlocks) {
+        out.push(ec[i]);
+      }
+    }
+    return out;
+  }
+
+  function drawFinder(grid, reserved, r0, c0) {
+    const n = grid.length;
+    for (let dr = -1; dr <= 7; dr++) {
+      for (let dc = -1; dc <= 7; dc++) {
+        const r = r0 + dr;
+        const c = c0 + dc;
+        if (r < 0 || r >= n || c < 0 || c >= n) continue;
+        reserved[r][c] = true;
+        const inOuter = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+        const onBorder = dr === 0 || dr === 6 || dc === 0 || dc === 6;
+        const inInner = dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4;
+        grid[r][c] = inOuter && (onBorder || inInner) ? 1 : 0;
+      }
+    }
+  }
+
+  function drawAlignment(grid, reserved, cr, cc) {
+    for (let dr = -2; dr <= 2; dr++) {
+      for (let dc = -2; dc <= 2; dc++) {
+        const r = cr + dr;
+        const c = cc + dc;
+        reserved[r][c] = true;
+        grid[r][c] = Math.abs(dr) === 2 || Math.abs(dc) === 2 || (dr === 0 && dc === 0) ? 1 : 0;
+      }
+    }
+  }
+
+  function versionBits(version) {
+    let d = version << 12;
+    const gen = 0x1f25;
+    for (let i = 17; i >= 12; i--) {
+      if ((d >>> i) & 1) d ^= gen << (i - 12);
+    }
+    return (version << 12) | d;
+  }
+
+  function placeVersionInfo(grid, reserved, version) {
+    if (version < 7) return;
+    const n = grid.length;
+    const bits = versionBits(version);
+    for (let i = 0; i < 18; i++) {
+      const bit = (bits >>> i) & 1;
+      const r = Math.floor(i / 3);
+      const c = n - 11 + (i % 3);
+      reserved[r][c] = true;
+      grid[r][c] = bit;
+      reserved[c][r] = true;
+      grid[c][r] = bit;
+    }
+  }
+
+  function formatBitsForMask(maskId) {
+    // ECC M = 00
+    const data = (0b00 << 3) | maskId;
+    let d = data << 10;
+    const gen = 0b10100110111;
+    for (let i = 14; i >= 10; i--) {
+      if ((d >>> i) & 1) d ^= gen << (i - 10);
+    }
+    return ((data << 10) | d) ^ 0b101010000010010;
+  }
+
+  function placeFormat(grid, reserved, maskId) {
+    const n = grid.length;
+    const fmt = formatBitsForMask(maskId);
+    const bit = (idx) => (fmt >>> idx) & 1;
+
+    // Copy 1 around top-left finder: MSB (bit 14) at (8,0) .. LSB (bit 0) at (0,8)
+    const coords1 = [
+      [8, 0], [8, 1], [8, 2], [8, 3], [8, 4], [8, 5], [8, 7], [8, 8],
+      [7, 8], [5, 8], [4, 8], [3, 8], [2, 8], [1, 8], [0, 8],
+    ];
+    for (let i = 0; i < 15; i++) {
+      const [r, c] = coords1[i];
+      reserved[r][c] = true;
+      grid[r][c] = bit(14 - i);
+    }
+    // Copy 2: bit 14..8 at bottom-left (n-1,8)..(n-7,8), bit 7..0 at top-right (8,n-8)..(8,n-1)
+    for (let i = 0; i < 7; i++) {
+      reserved[n - 1 - i][8] = true;
+      grid[n - 1 - i][8] = bit(14 - i);
+    }
+    for (let i = 0; i < 8; i++) {
+      reserved[8][n - 8 + i] = true;
+      grid[8][n - 8 + i] = bit(7 - i);
+    }
+  }
+
+  function penaltyScore(grid) {
+    const n = grid.length;
+    let score = 0;
+    // Rule 1: runs of 5+
+    for (let r = 0; r < n; r++) {
+      let run = 1;
+      for (let c = 1; c < n; c++) {
+        if (grid[r][c] === grid[r][c - 1]) run++;
+        else {
+          if (run >= 5) score += 3 + (run - 5);
+          run = 1;
+        }
+      }
+      if (run >= 5) score += 3 + (run - 5);
+    }
+    for (let c = 0; c < n; c++) {
+      let run = 1;
+      for (let r = 1; r < n; r++) {
+        if (grid[r][c] === grid[r - 1][c]) run++;
+        else {
+          if (run >= 5) score += 3 + (run - 5);
+          run = 1;
+        }
+      }
+      if (run >= 5) score += 3 + (run - 5);
+    }
+    // Rule 2: 2x2 blocks
+    for (let r = 0; r < n - 1; r++) {
+      for (let c = 0; c < n - 1; c++) {
+        const v = grid[r][c];
+        if (v === grid[r][c + 1] && v === grid[r + 1][c] && v === grid[r + 1][c + 1]) {
+          score += 3;
+        }
+      }
+    }
+    // Rule 4: dark ratio
+    let dark = 0;
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) if (grid[r][c]) dark++;
+    }
+    const pct = (dark * 100) / (n * n);
+    score += Math.floor(Math.abs(pct - 50) / 5) * 10;
+    return score;
+  }
+
+  const MASK_FNS = [
+    (r, c) => (r + c) % 2 === 0,
+    (r) => r % 2 === 0,
+    (_r, c) => c % 3 === 0,
+    (r, c) => (r + c) % 3 === 0,
+    (r, c) => (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0,
+    (r, c) => ((r * c) % 2) + ((r * c) % 3) === 0,
+    (r, c) => (((r * c) % 2) + ((r * c) % 3)) % 2 === 0,
+    (r, c) => (((r + c) % 2) + ((r * c) % 3)) % 2 === 0,
+  ];
+
+  /**
+   * Generate a QR matrix (2D array of 0/1) for the given UTF-8 text.
+   * @param {string} text
+   * @returns {number[][]}
+   */
+  function encodeQrMatrix(text) {
+    const bytes = new TextEncoder().encode(text);
+    const spec = chooseSpec(bytes.length);
+    const version = spec[0];
+    const alignCoords = spec[7];
+    const codewords = buildCodewords(bytes, spec);
+    const size = version * 4 + 17;
+
+    const base = Array.from({ length: size }, () => new Uint8Array(size));
+    const reserved = Array.from({ length: size }, () => new Array(size).fill(false));
+
+    drawFinder(base, reserved, 0, 0);
+    drawFinder(base, reserved, 0, size - 7);
+    drawFinder(base, reserved, size - 7, 0);
+
+    for (const r of alignCoords) {
+      for (const c of alignCoords) {
+        if (reserved[r][c]) continue;
+        drawAlignment(base, reserved, r, c);
+      }
+    }
+
+    for (let i = 8; i < size - 8; i++) {
+      reserved[6][i] = true;
+      base[6][i] = i % 2 === 0 ? 1 : 0;
+      reserved[i][6] = true;
+      base[i][6] = i % 2 === 0 ? 1 : 0;
+    }
+
+    // Dark module
+    reserved[4 * version + 9][8] = true;
+    base[4 * version + 9][8] = 1;
+
+    // Reserve and place Version Information for versions >= 7 before data placement
+    placeVersionInfo(base, reserved, version);
+
+    // Reserve format info area
+    placeFormat(base, reserved, 0);
+
+    // Place data bits in zigzag
+    const bitStream = [];
+    for (const cw of codewords) {
+      for (let b = 7; b >= 0; b--) bitStream.push((cw >>> b) & 1);
+    }
+    let bitIdx = 0;
+    let upward = true;
+    for (let col = size - 1; col > 0; col -= 2) {
+      if (col === 6) col--;
+      for (let step = 0; step < size; step++) {
+        const r = upward ? size - 1 - step : step;
+        for (let dc = 0; dc < 2; dc++) {
+          const c = col - dc;
+          if (!reserved[r][c]) {
+            base[r][c] = bitIdx < bitStream.length ? bitStream[bitIdx++] : 0;
+          }
+        }
+      }
+      upward = !upward;
+    }
+
+    // Pick best mask
+    let bestGrid = null;
+    let bestScore = Infinity;
+    for (let m = 0; m < MASK_FNS.length; m++) {
+      const cand = base.map((row) => Array.from(row));
+      const fn = MASK_FNS[m];
+      for (let r = 0; r < size; r++) {
+        for (let c = 0; c < size; c++) {
+          if (!reserved[r][c] && fn(r, c)) {
+            cand[r][c] ^= 1;
+          }
+        }
+      }
+      placeFormat(cand, reserved.map((row) => row.slice()), m);
+      const s = penaltyScore(cand);
+      if (s < bestScore) {
+        bestScore = s;
+        bestGrid = cand;
+      }
+    }
+    return bestGrid;
+  }
+
+  /**
+   * Render a QR code directly onto a <canvas> element.
+   * @param {HTMLCanvasElement} canvas
+   * @param {string} text
+   * @param {number} [pixelSize=220]
+   */
+  function renderQrToCanvas(canvas, text, pixelSize = 220) {
+    const matrix = encodeQrMatrix(text);
+    const n = matrix.length;
+    const quiet = 4;
+    const total = n + quiet * 2;
+    const scale = Math.max(4, Math.floor(pixelSize / total));
+    const dim = total * scale;
+    canvas.width = dim;
+    canvas.height = dim;
+    canvas.style.width = `${dim}px`;
+    canvas.style.height = `${dim}px`;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, dim, dim);
+    ctx.fillStyle = '#000000';
+    for (let r = 0; r < n; r++) {
+      for (let c = 0; c < n; c++) {
+        if (matrix[r][c]) {
+          ctx.fillRect((c + quiet) * scale, (r + quiet) * scale, scale, scale);
+        }
+      }
+    }
   }
 
   // --- src/ui/settingsModal.js ---
@@ -3528,45 +3941,74 @@
     return el;
   }
 
+  const typoBatchCache = new Map();
+  let typoCacheClearScheduled = false;
+
+  function readInlineTypography(slotKey, refEl) {
+    if (!refEl || typeof getComputedStyle !== 'function') return null;
+    const cacheKey = `${slotKey}|${refEl.tagName || ''}|${refEl.id || ''}|${refEl.className || ''}`;
+    if (typoBatchCache.has(cacheKey)) {
+      return typoBatchCache.get(cacheKey);
+    }
+    let res = null;
+    try {
+      const cs = getComputedStyle(refEl);
+      res = {
+        fontSize: cs.fontSize || '',
+        lineHeight: cs.lineHeight && cs.lineHeight !== 'normal' ? cs.lineHeight : '',
+      };
+    } catch {
+      res = null;
+    }
+    typoBatchCache.set(cacheKey, res);
+    if (!typoCacheClearScheduled) {
+      typoCacheClearScheduled = true;
+      const clear = () => {
+        typoCacheClearScheduled = false;
+        typoBatchCache.clear();
+      };
+      if (typeof queueMicrotask === 'function') queueMicrotask(clear);
+      else Promise.resolve().then(clear);
+    }
+    return res;
+  }
+
+  /**
+   * Fast check whether a badge slot already displays the expected kind and text,
+   * avoiding element creation and style reads on unchanged items.
+   * @param {Element} parent
+   * @param {string} slotKey
+   * @param {string} expectedKind
+   * @param {string} expectedText
+   * @param {{ mode?: 'append' | 'after' | 'before' }} [opts]
+   * @returns {boolean}
+   */
+  function isBadgeCurrent(parent, slotKey, expectedKind, expectedText, opts = {}) {
+    if (!parent || !parent.isConnected) return false;
+    const searchRoot =
+      (opts.mode === 'after' || opts.mode === 'before') && parent.parentNode
+        ? parent.parentNode
+        : parent;
+    const existing = searchRoot.querySelector(`[data-bili-ip-slot="${slotKey}"]`);
+    if (!existing) return false;
+    return (
+      existing.getAttribute('data-bili-ip-kind') === expectedKind &&
+      existing.textContent === expectedText
+    );
+  }
+
   /**
    * Insert or update a badge inside `parent` without creating duplicates.
    * Refuses to mutate DOM while `parent` (or its SSR root `#app`) is hydrating.
    * @param {Element} parent
    * @param {string} slotKey
    * @param {HTMLElement} badgeEl
-   * @param {{ mode?: 'append' | 'after' | 'before', refEl?: Element | null, extraClass?: string }} [opts]
+   * @param {{ mode?: 'append' | 'after' | 'before', refEl?: Element | null, extraClass?: string, shadowVariant?: 'comment' | 'card' | 'full' }} [opts]
    * @returns {boolean}
    */
   function upsertBadge(parent, slotKey, badgeEl, opts = {}) {
     if (!parent || !parent.isConnected) return false;
     if (isHostHydrating(parent)) return false;
-    const root = parent.getRootNode && parent.getRootNode();
-    if (root && root instanceof ShadowRoot) {
-      ensureShadowStyle(root);
-    }
-
-    badgeEl.setAttribute('data-bili-ip-slot', slotKey);
-    if (opts.extraClass) {
-      badgeEl.classList.add(opts.extraClass);
-    }
-
-    if (
-      opts.mode === 'after' &&
-      !badgeEl.classList.contains('bili-ip-badge--banner') &&
-      !badgeEl.classList.contains('bili-ip-badge--card-row') &&
-      !badgeEl.classList.contains('bili-ip-badge--popover-row') &&
-      typeof getComputedStyle === 'function'
-    ) {
-      try {
-        const cs = getComputedStyle(opts.refEl || parent);
-        if (cs.fontSize) badgeEl.style.fontSize = cs.fontSize;
-        if (cs.lineHeight && cs.lineHeight !== 'normal') {
-          badgeEl.style.lineHeight = cs.lineHeight;
-        }
-      } catch {
-        // ignore style lookup errors
-      }
-    }
 
     const searchRoot =
       (opts.mode === 'after' || opts.mode === 'before') && parent.parentNode
@@ -3578,17 +4020,38 @@
         if (existing.getAttribute('data-bili-ip-state') === badgeEl.getAttribute('data-bili-ip-state')) {
           return true;
         }
-        existing.replaceWith(badgeEl);
-        return true;
-      }
-      if (
+      } else if (
         existing.textContent === badgeEl.textContent &&
-        existing.getAttribute('data-bili-ip-kind') === badgeEl.getAttribute('data-bili-ip-kind') &&
-        existing.style.fontSize === badgeEl.style.fontSize &&
-        existing.style.lineHeight === badgeEl.style.lineHeight
+        existing.getAttribute('data-bili-ip-kind') === badgeEl.getAttribute('data-bili-ip-kind')
       ) {
         return true;
       }
+    }
+
+    const root = parent.getRootNode && parent.getRootNode();
+    if (root && root instanceof ShadowRoot) {
+      ensureShadowStyle(root, opts.shadowVariant || 'full');
+    }
+
+    badgeEl.setAttribute('data-bili-ip-slot', slotKey);
+    if (opts.extraClass) {
+      badgeEl.classList.add(opts.extraClass);
+    }
+
+    if (
+      opts.mode === 'after' &&
+      !badgeEl.classList.contains('bili-ip-badge--banner') &&
+      !badgeEl.classList.contains('bili-ip-badge--card-row') &&
+      !badgeEl.classList.contains('bili-ip-badge--popover-row')
+    ) {
+      const typo = readInlineTypography(slotKey, opts.refEl || parent);
+      if (typo) {
+        if (typo.fontSize) badgeEl.style.fontSize = typo.fontSize;
+        if (typo.lineHeight) badgeEl.style.lineHeight = typo.lineHeight;
+      }
+    }
+
+    if (existing) {
       existing.replaceWith(badgeEl);
       return true;
     }
@@ -3726,6 +4189,35 @@
 
   const HOVER_SLOT = 'hover-home-ip';
   const observedShadows = new WeakSet();
+  const LIGHT_HOVER_TRIGGER_SELECTOR =
+    'a[href*="space.bilibili.com/"], [data-user-profile-id], .header-avatar-wrap';
+
+  function extractHoverTargetFromEvent(e) {
+    const target = e.target;
+    if (!target || target.nodeType !== 1) return null;
+
+    // For Shadow Hosts (events retargeted from inside open Shadow DOM), inspect composedPath
+    if (target.shadowRoot && typeof e.composedPath === 'function') {
+      return extractHoverTargetFromComposedPath(e.composedPath());
+    }
+
+    // Fast Light DOM path avoids allocating composedPath() on every pointerover
+    const match = typeof target.closest === 'function' ? target.closest(LIGHT_HOVER_TRIGGER_SELECTOR) : null;
+    if (!match) return null;
+    const pid = match.getAttribute('data-user-profile-id');
+    if (pid && /^\d+$/.test(pid)) return { mid: pid, el: match };
+    const href = match.getAttribute('href');
+    if (href && href.includes('space.bilibili.com/')) {
+      const mid = extractMidFromUrl(href);
+      if (mid) return { mid, el: match };
+    }
+    if (match.classList?.contains('header-avatar-wrap')) {
+      const popLink = match.querySelector('.avatar-panel-popover a[href*="space.bilibili.com/"]');
+      const mid = extractMidFromUrl(popLink?.getAttribute('href') || '');
+      if (mid) return { mid, el: match };
+    }
+    return null;
+  }
 
   function extractHoverTargetFromComposedPath(path) {
     for (const node of path || []) {
@@ -3796,7 +4288,7 @@
       if (!sr) return;
       if (!observedShadows.has(sr)) {
         observedShadows.add(sr);
-        ensureShadowStyle(sr);
+        ensureShadowStyle(sr, 'card');
         const mo = new MutationObserver(() => updateShadowProfileCard(el));
         mo.observe(sr, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
       }
@@ -3820,12 +4312,14 @@
 
       const cached = getCachedHomeIp(mid);
       if (cached) {
-        upsertBadge(contentEl, HOVER_SLOT, buildCardBadge(cached, 'card-row', mid));
+        upsertBadge(contentEl, HOVER_SLOT, buildCardBadge(cached, 'card-row', mid), { shadowVariant: 'card' });
         return;
       }
 
       inFlightKeys.set(el, reqKey);
-      upsertBadge(contentEl, HOVER_SLOT, buildCardBadge({ status: 'loading' }, 'card-row', mid));
+      upsertBadge(contentEl, HOVER_SLOT, buildCardBadge({ status: 'loading' }, 'card-row', mid), {
+        shadowVariant: 'card',
+      });
 
       let res;
       try {
@@ -3844,7 +4338,7 @@
 
       const curContent = sr.querySelector('#content');
       if (!curContent) return;
-      upsertBadge(curContent, HOVER_SLOT, buildCardBadge(res, 'card-row', mid));
+      upsertBadge(curContent, HOVER_SLOT, buildCardBadge(res, 'card-row', mid), { shadowVariant: 'card' });
     }
 
     function insertLightBadge(cardEl, infoEl, footerSelector, badge) {
@@ -4017,7 +4511,7 @@
         (e) => {
           const s = getSettings();
           if (!s.enableHoverCard || !s.accessKey) return;
-          const found = extractHoverTargetFromComposedPath(e.composedPath ? e.composedPath() : [e.target]);
+          const found = extractHoverTargetFromEvent(e);
           if (!found) return;
           if (found.mid === dwellMid) return;
           cancelDwell();
@@ -4082,6 +4576,8 @@
 
   let commentHooksInstalled = false;
   let commentHooksActive = true;
+  let litPrototypePatched = false;
+  let hasPendingLitFallback = false;
 
   function escapeHtml(str) {
     return String(str)
@@ -4178,18 +4674,33 @@
       return;
     }
 
-    const loc = getLitDataLocation(actionsEl);
+    let loc = getLitDataLocation(actionsEl);
     if (!loc) {
+      const litMeta = getLitDataMeta(actionsEl);
+      if (litMeta.rpid || litMeta.mid) {
+        loc = passiveStore.lookupReplyLocation(litMeta);
+      }
+    }
+    if (!loc) {
+      hasPendingLitFallback = true;
       return;
     }
-    ensureShadowStyle(sr);
+
+    const label = `IP属地：${loc}`;
+    if (isBadgeCurrent(pubdate, PUB_SLOT, 'publish', label, { mode: 'after' })) {
+      return;
+    }
+    ensureShadowStyle(sr, 'comment');
     const badge = createIpBadge({
       kind: 'publish',
       location: loc,
       surface: 'inline',
-      tooltip: `IP属地：${loc}`,
+      tooltip: label,
     });
-    upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after' });
+    const ok = upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after', shadowVariant: 'comment' });
+    if (!ok) {
+      hasPendingLitFallback = true;
+    }
   }
 
   function patchLitActionButtonsClass(ctor) {
@@ -4198,6 +4709,7 @@
       return ctor;
     }
     patchedLitPrototypes.add(proto);
+    litPrototypePatched = true;
     const origUpdate = proto.update;
     proto.update = function patchedUpdate(...args) {
       const res = origUpdate.apply(this, args);
@@ -4318,15 +4830,20 @@
   }
   function initCommentsModule() {
     let scheduled = false;
+    let pendingForceScan = false;
 
     function processCommentRenderer(rendererEl, enabled) {
       const sr = rendererEl.shadowRoot;
       if (!sr) return;
-      observeRoot(sr);
+      if (!litPrototypePatched) {
+        observeRoot(sr);
+      }
 
       const actions = sr.querySelector('bili-comment-action-buttons-renderer');
       if (actions && actions.shadowRoot) {
-        observeRoot(actions.shadowRoot);
+        if (!litPrototypePatched) {
+          observeRoot(actions.shadowRoot);
+        }
         const pubdate = actions.shadowRoot.querySelector('#pubdate');
         if (!pubdate) return;
         if (!enabled) {
@@ -4347,43 +4864,23 @@
           });
         }
         if (loc) {
-          ensureShadowStyle(actions.shadowRoot);
+          const label = `IP属地：${loc}`;
+          if (isBadgeCurrent(pubdate, PUB_SLOT, 'publish', label, { mode: 'after' })) {
+            return;
+          }
+          ensureShadowStyle(actions.shadowRoot, 'comment');
           const badge = createIpBadge({
             kind: 'publish',
             location: loc,
             surface: 'inline',
-            tooltip: `IP属地：${loc}`,
+            tooltip: label,
           });
-          upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after' });
+          upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after', shadowVariant: 'comment' });
         }
       }
     }
 
-    function scanShadowTree(root, enabled) {
-      if (!root) return;
-      observeRoot(root);
-
-      const hosts = root.querySelectorAll('bili-comments');
-      for (const h of hosts) {
-        if (h.shadowRoot) scanShadowTree(h.shadowRoot, enabled);
-      }
-
-      const threads = root.querySelectorAll('bili-comment-thread-renderer');
-      for (const t of threads) {
-        if (t.shadowRoot) scanShadowTree(t.shadowRoot, enabled);
-      }
-
-      const repliesBoxes = root.querySelectorAll('bili-comment-replies-renderer');
-      for (const rb of repliesBoxes) {
-        if (rb.shadowRoot) scanShadowTree(rb.shadowRoot, enabled);
-      }
-
-      const renderers = root.querySelectorAll('bili-comment-renderer, bili-comment-reply-renderer');
-      for (const r of renderers) {
-        processCommentRenderer(r, enabled);
-      }
-
-      // Legacy bbComment & Vue 3 non-shadow comment lists (`.reply-item`, `.sub-reply-item`, `.list-item`)
+    function scanLegacyItems(root, enabled) {
       const legacyItems = root.querySelectorAll('.reply-item, .sub-reply-item, .list-item');
       for (const item of legacyItems) {
         const timeEl = item.querySelector(
@@ -4412,44 +4909,89 @@
           });
         }
         if (loc) {
+          const label = `IP属地：${loc}`;
+          if (isBadgeCurrent(timeEl, PUB_SLOT, 'publish', label, { mode: 'after' })) {
+            continue;
+          }
           const badge = createIpBadge({
             kind: 'publish',
             location: loc,
             surface: 'inline',
-            tooltip: `IP属地：${loc}`,
+            tooltip: label,
           });
           upsertBadge(timeEl, PUB_SLOT, badge, { mode: 'after' });
         }
       }
     }
 
-    function scheduleScan() {
+    function scanShadowTree(root, enabled) {
+      if (!root) return;
+      if (!litPrototypePatched) {
+        observeRoot(root);
+      }
+
+      const hosts = root.querySelectorAll('bili-comments');
+      for (const h of hosts) {
+        if (h.shadowRoot) scanShadowTree(h.shadowRoot, enabled);
+      }
+
+      const threads = root.querySelectorAll('bili-comment-thread-renderer');
+      for (const t of threads) {
+        if (t.shadowRoot) scanShadowTree(t.shadowRoot, enabled);
+      }
+
+      const repliesBoxes = root.querySelectorAll('bili-comment-replies-renderer');
+      for (const rb of repliesBoxes) {
+        if (rb.shadowRoot) scanShadowTree(rb.shadowRoot, enabled);
+      }
+
+      const renderers = root.querySelectorAll('bili-comment-renderer, bili-comment-reply-renderer');
+      for (const r of renderers) {
+        processCommentRenderer(r, enabled);
+      }
+
+      scanLegacyItems(root, enabled);
+    }
+
+    function scheduleScan(force = false) {
+      if (force) pendingForceScan = true;
       if (scheduled) return;
       scheduled = true;
       setTimeout(() => {
         scheduled = false;
-        scanShadowTree(document, !!getSettings().enableComments);
+        const useForce = pendingForceScan;
+        pendingForceScan = false;
+        refresh({ force: useForce });
       }, 120);
     }
 
     function observeRoot(root) {
       if (!root || observedRoots.has(root)) return;
       observedRoots.add(root);
-      if (root instanceof ShadowRoot) {
-        ensureShadowStyle(root);
-      }
       const mo = new MutationObserver(() => {
-        scheduleScan();
+        scheduleScan(false);
       });
       mo.observe(root, { childList: true, subtree: true });
     }
 
     passiveStore.onUpdate((kind) => {
-      if (kind === 'reply') scheduleScan();
+      if (kind === 'reply') {
+        if (!litPrototypePatched || hasPendingLitFallback || document.querySelector('.reply-item, .sub-reply-item, .list-item')) {
+          scheduleScan(hasPendingLitFallback);
+        }
+      }
     });
 
-    function refresh() {
-      scanShadowTree(document, !!getSettings().enableComments);
+    function refresh({ force = false } = {}) {
+      const enabled = !!getSettings().enableComments;
+      if (force || !litPrototypePatched || hasPendingLitFallback) {
+        hasPendingLitFallback = false;
+        scanShadowTree(document, enabled);
+        return;
+      }
+      // When Lit custom element hook is active, routine mutations only need to handle
+      // non-Shadow legacy/Vue 3 comment lists (e.g. blackboard activity pages).
+      scanLegacyItems(document, enabled);
     }
 
     return { refresh };
@@ -4639,24 +5181,12 @@
         }
       }
 
-      // 3. Match against passiveStore.dynamics by dynId or (name + pubTime)
+      // 3. Match against passiveStore.dynamics by dynId or O(1) author name bucket
       let meta = dynId ? passiveStore.dynamics.get(dynId) : null;
       if (!meta) {
         const nameText = itemEl.querySelector('.bili-dyn-title__text')?.textContent?.trim() || '';
         const timeText = itemEl.querySelector('.bili-dyn-time')?.textContent?.trim() || '';
-        for (const candidate of passiveStore.dynamics.values()) {
-          if (candidate.name && candidate.name === nameText) {
-            if (
-              !timeText ||
-              !candidate.pubTime ||
-              timeText.includes(candidate.pubTime) ||
-              candidate.pubTime.includes(timeText)
-            ) {
-              meta = candidate;
-              break;
-            }
-          }
-        }
+        meta = passiveStore.findDynamicByNameAndTime(nameText, timeText);
       }
 
       // 4. Author mid (only from outer card header, not .bili-dyn-card-orig)
@@ -4895,7 +5425,15 @@
       }
     });
 
+    function isDynamicEligiblePage() {
+      const host = location.hostname;
+      if (host === 't.bilibili.com' || host.startsWith('space.bilibili.com')) return true;
+      const p = location.pathname;
+      return p.startsWith('/opus/') || /^\/read\/cv\d+/i.test(p) || p.startsWith('/v/topic/');
+    }
+
     function refresh() {
+      if (!isDynamicEligiblePage()) return;
       scanDynamicItems();
       hydrateOpusPage();
       hydrateArticlePage();
@@ -4908,8 +5446,9 @@
   /**
    * Userscript entry point.
    * - Installs fetch/XHR passive interceptor immediately at `document-start` (zero DOM mutation).
-   * - Waits via `createHydrationGate` until `load`, Vue SSR hydration, and settle window complete
-   *   before bootstrapping styles, DOM observers, and IP badge injection.
+   * - Starts zero-DOM network prefetching for current video/space/article IP while waiting for
+   *   `createHydrationGate` so badges appear immediately once hydration finishes.
+   * - Filters noisy player/danmaku mutations and dispatches modules by route.
    */
 
   // 1. Hook network and comment engines at document-start before page scripts make initial API calls
@@ -4919,13 +5458,91 @@
   const docRef = typeof document !== 'undefined' ? document : null;
   const hydrationGate = createHydrationGate({ win: pageWindow, doc: docRef });
 
-  let modules = [];
+  let spaceMod = null;
   let hoverCardMod = null;
+  let commentsMod = null;
+  let videoMod = null;
+  let dynamicMod = null;
   let refreshScheduled = false;
+  let pendingForceRefresh = false;
   let domBootstrapped = false;
 
   const HOVER_CARD_FAST_SELECTOR =
     'bili-user-profile, .bili-user-profile, .user-card-m-exp, .user-card-m, .avatar-panel-popover';
+  const NOISY_MUTATION_SELECTOR =
+    '#bilibili-player, .bpx-player-container, .bpx-player-row-dm-wrap, .bili-danmaku-x-dm, [data-bili-ip-slot]';
+
+  /**
+   * Pure network prefetch (zero DOM reads/writes) so IP data is already warm in cache
+   * by the time SSR hydration completes.
+   */
+  function prefetchCurrentPageIp() {
+    if (typeof location === 'undefined') return;
+    try {
+      const s = getSettings();
+      const host = location.hostname;
+      const path = location.pathname;
+
+      if (host.startsWith('space.bilibili.com')) {
+        if (s.enableSpace && s.accessKey) {
+          const m = path.match(/^\/(\d+)/);
+          if (m) fetchHomeIp(m[1]).catch(() => {});
+        }
+        return;
+      }
+
+      if (host === 'www.bilibili.com') {
+        if (s.enableVideoDetail && /^\/(video|list|bangumi\/play|cheese\/play|festival)\//.test(path)) {
+          const bvid = extractBvid(path) || extractBvid(location.href);
+          if (bvid) fetchVideoPublishIp({ bvid }).catch(() => {});
+          return;
+        }
+        if (s.enableDynamic) {
+          const cvMatch = path.match(/^\/read\/cv(\d+)/i);
+          if (cvMatch) {
+            fetchArticlePublishIp(cvMatch[1]).catch(() => {});
+          }
+        }
+      }
+    } catch {
+      // never block page startup
+    }
+  }
+
+  function getActiveModules() {
+    const host = typeof location !== 'undefined' ? location.hostname : '';
+    const path = typeof location !== 'undefined' ? location.pathname : '';
+    const active = [];
+
+    if (host.startsWith('space.bilibili.com')) {
+      if (spaceMod) active.push(spaceMod);
+      if (dynamicMod) active.push(dynamicMod);
+      if (commentsMod) active.push(commentsMod);
+      return active;
+    }
+
+    if (host === 't.bilibili.com') {
+      if (dynamicMod) active.push(dynamicMod);
+      if (commentsMod) active.push(commentsMod);
+      return active;
+    }
+
+    if (host === 'search.bilibili.com' || host === 'message.bilibili.com') {
+      return active;
+    }
+
+    if (host === 'www.bilibili.com') {
+      if (videoMod && /^\/(video|list|bangumi\/play|cheese\/play|festival)\//.test(path)) {
+        active.push(videoMod);
+      }
+      if (dynamicMod && (path.startsWith('/opus/') || /^\/read\/cv\d+/i.test(path) || path.startsWith('/v/topic/'))) {
+        active.push(dynamicMod);
+      }
+    }
+
+    if (commentsMod) active.push(commentsMod);
+    return active;
+  }
 
   function mutationsTouchHoverCard(records) {
     if (!hoverCardMod || !Array.isArray(records)) return false;
@@ -4951,23 +5568,47 @@
     return false;
   }
 
-  function refreshAll() {
-    if (!domBootstrapped || isDocumentHydrating(pageWindow, docRef)) return;
-    for (const mod of modules) {
+  function areAllMutationsNoisy(records) {
+    if (!Array.isArray(records) || records.length === 0) return true;
+    for (const rec of records) {
       try {
-        mod.refresh();
+        const target = rec.target;
+        if (!target || target.nodeType !== 1) return false;
+        if (!target.closest?.(NOISY_MUTATION_SELECTOR)) {
+          return false;
+        }
+      } catch {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  function refreshAll({ force = false } = {}) {
+    if (!domBootstrapped || isDocumentHydrating(pageWindow, docRef)) return;
+    const active = getActiveModules();
+    if (force && hoverCardMod) {
+      active.push(hoverCardMod);
+    }
+    for (const mod of active) {
+      try {
+        mod.refresh({ force });
       } catch {
         // keep other modules resilient
       }
     }
   }
 
-  function scheduleRefresh(delay = 150) {
-    if (!domBootstrapped || refreshScheduled) return;
+  function scheduleRefresh(delay = 150, { force = false } = {}) {
+    if (!domBootstrapped) return;
+    if (force) pendingForceRefresh = true;
+    if (refreshScheduled) return;
     refreshScheduled = true;
     setTimeout(() => {
       refreshScheduled = false;
-      refreshAll();
+      const useForce = pendingForceRefresh;
+      pendingForceRefresh = false;
+      refreshAll({ force: useForce });
     }, delay);
   }
 
@@ -4975,7 +5616,7 @@
     injectGlobalStyle();
     openSettingsModal({
       onChanged: () => {
-        refreshAll();
+        refreshAll({ force: true });
       },
     });
   }
@@ -4988,10 +5629,15 @@
         const nextKey = `${location.pathname}${location.search}`;
         if (nextKey === lastHrefKey) return;
         lastHrefKey = nextKey;
+        passiveStore.clearReplies();
+        prefetchCurrentPageIp();
         if (!domBootstrapped) return;
         hydrationGate.resetSettle();
-        scheduleRefresh(250);
-        setTimeout(() => scheduleRefresh(150), 800);
+        scheduleRefresh(250, { force: true });
+        setTimeout(() => {
+          hydrationGate.canInject();
+          scheduleRefresh(150, { force: true });
+        }, 800);
       } catch {
         // never let script errors propagate into host router
       }
@@ -5021,20 +5667,18 @@
     injectGlobalStyle();
 
     const ctx = { openSettings };
+    spaceMod = initSpaceModule(ctx);
     hoverCardMod = initHoverCardModule(ctx);
-    modules = [
-      initSpaceModule(ctx),
-      hoverCardMod,
-      initCommentsModule(ctx),
-      initVideoModule(ctx),
-      initDynamicModule(ctx),
-    ];
+    commentsMod = initCommentsModule(ctx);
+    videoMod = initVideoModule(ctx);
+    dynamicMod = initDynamicModule(ctx);
 
     installSpaRouteHooks();
 
     const rootTarget = document.body || document.documentElement;
     if (rootTarget) {
       const mo = new MutationObserver((records) => {
+        if (areAllMutationsNoisy(records)) return;
         if (mutationsTouchHoverCard(records) && !isDocumentHydrating(pageWindow, docRef)) {
           try {
             hoverCardMod.refresh();
@@ -5047,11 +5691,12 @@
       mo.observe(rootTarget, { childList: true, subtree: true });
     }
 
-    refreshAll();
-    setTimeout(() => scheduleRefresh(150), 800);
+    refreshAll({ force: true });
+    setTimeout(() => scheduleRefresh(150, { force: true }), 800);
   }
 
   if (docRef) {
+    prefetchCurrentPageIp();
     gmRegisterMenu('打开 Bilibili IP 设置 / 扫码授权', openSettings);
     try {
       pageWindow.__BILI_IP_OPEN_SETTINGS__ = openSettings;

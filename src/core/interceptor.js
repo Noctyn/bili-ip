@@ -6,9 +6,22 @@
  * - Dynamics & Opus (dynId -> mid, bvid, pubLocationText, pubTime)
  * - Hover Card user requests (/x/web-interface/card)
  */
-import { pageWindow } from './gm.js';
+import { getSettings, pageWindow } from './gm.js';
 import { extractBvid, normalizeLocation } from './location.js';
 import { sharedCache, TTL_VIDEO_IP } from './cache.js';
+
+const MAX_REPLY_ENTRIES = 2500;
+const MAX_VIDEO_ENTRIES = 1000;
+const MAX_DYNAMIC_ENTRIES = 1000;
+
+function boundedSet(map, key, value, maxSize) {
+  if (map.has(key)) map.delete(key);
+  map.set(key, value);
+  while (map.size > maxSize) {
+    const oldest = map.keys().next().value;
+    map.delete(oldest);
+  }
+}
 
 function normCommentText(txt) {
   if (typeof txt !== 'string') return '';
@@ -22,8 +35,67 @@ class PassiveStore {
     this.replyByMidTime = new Map();
     this.videoLocations = new Map();
     this.dynamics = new Map();
+    this.dynamicsByName = new Map();
     this.lastHoverCardMid = null;
     this.listeners = new Set();
+  }
+
+  clearReplies() {
+    this.replyById.clear();
+    this.replyByMidText.clear();
+    this.replyByMidTime.clear();
+  }
+
+  _recordDynamic(record) {
+    const prev = this.dynamics.get(record.id);
+    if (prev && prev.name && prev.name !== record.name) {
+      const oldBucket = this.dynamicsByName.get(prev.name);
+      if (oldBucket) {
+        oldBucket.delete(record.id);
+        if (oldBucket.size === 0) this.dynamicsByName.delete(prev.name);
+      }
+    }
+    if (this.dynamics.has(record.id)) this.dynamics.delete(record.id);
+    this.dynamics.set(record.id, record);
+    if (record.name) {
+      let bucket = this.dynamicsByName.get(record.name);
+      if (!bucket) {
+        bucket = new Set();
+        this.dynamicsByName.set(record.name, bucket);
+      }
+      bucket.add(record.id);
+    }
+    while (this.dynamics.size > MAX_DYNAMIC_ENTRIES) {
+      const oldestKey = this.dynamics.keys().next().value;
+      const oldestVal = this.dynamics.get(oldestKey);
+      this.dynamics.delete(oldestKey);
+      if (oldestVal?.name) {
+        const b = this.dynamicsByName.get(oldestVal.name);
+        if (b) {
+          b.delete(oldestKey);
+          if (b.size === 0) this.dynamicsByName.delete(oldestVal.name);
+        }
+      }
+    }
+  }
+
+  findDynamicByNameAndTime(nameText, timeText) {
+    if (!nameText) return null;
+    const bucket = this.dynamicsByName.get(nameText);
+    if (!bucket || bucket.size === 0) return null;
+    for (const id of bucket) {
+      const candidate = this.dynamics.get(id);
+      if (!candidate) continue;
+      if (
+        !timeText ||
+        !candidate.pubTime ||
+        timeText.includes(candidate.pubTime) ||
+        candidate.pubTime.includes(timeText)
+      ) {
+        return candidate;
+      }
+    }
+    return null;
   }
 
   onUpdate(fn) {
@@ -55,9 +127,9 @@ class PassiveStore {
       const timeDesc = (item.reply_control?.time_desc || '').trim();
 
       if (loc) {
-        if (rpid) this.replyById.set(rpid, loc);
-        if (mid && msg) this.replyByMidText.set(`${mid}|${msg}`, loc);
-        if (mid && timeDesc) this.replyByMidTime.set(`${mid}|${timeDesc}`, loc);
+        if (rpid) boundedSet(this.replyById, rpid, loc, MAX_REPLY_ENTRIES);
+        if (mid && msg) boundedSet(this.replyByMidText, `${mid}|${msg}`, loc, MAX_REPLY_ENTRIES);
+        if (mid && timeDesc) boundedSet(this.replyByMidTime, `${mid}|${timeDesc}`, loc, MAX_REPLY_ENTRIES);
         count++;
       }
       if (Array.isArray(item.replies)) {
@@ -99,7 +171,7 @@ class PassiveStore {
   recordVideoLocation(bvid, rawLocation) {
     const loc = normalizeLocation(rawLocation);
     if (!bvid || !loc) return;
-    this.videoLocations.set(bvid, loc);
+    boundedSet(this.videoLocations, bvid, loc, MAX_VIDEO_ENTRIES);
     sharedCache.set(`vid:${bvid}`, loc, TTL_VIDEO_IP);
   }
 
@@ -156,7 +228,7 @@ class PassiveStore {
       const pubLoc = normalizeLocation(auth?.pub_location_text);
 
       if (id) {
-        this.dynamics.set(id, {
+        this._recordDynamic({
           id,
           type: item.type || '',
           mid: auth?.mid ? String(auth.mid) : '',
@@ -213,14 +285,18 @@ let interceptorInstalled = false;
 
 function shouldInspectUrl(url) {
   if (typeof url !== 'string') return false;
-  return (
-    url.includes('/x/v2/reply/') ||
+  const s = getSettings();
+  if (url.includes('/x/v2/reply/')) return Boolean(s.enableComments);
+  if (
     url.includes('/x/web-interface/view') ||
     url.includes('/x/web-interface/ranking') ||
-    url.includes('/x/web-interface/popular') ||
-    url.includes('/x/polymer/web-dynamic/') ||
-    url.includes('/x/web-interface/card')
-  );
+    url.includes('/x/web-interface/popular')
+  ) {
+    return Boolean(s.enableVideoDetail || s.enableDynamic);
+  }
+  if (url.includes('/x/polymer/web-dynamic/')) return Boolean(s.enableDynamic);
+  if (url.includes('/x/web-interface/card')) return Boolean(s.enableHoverCard);
+  return false;
 }
 
 /**

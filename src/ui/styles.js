@@ -1,7 +1,190 @@
 /**
  * Native Bilibili-aligned plain metadata styles for IP属地 display and Shadow DOM injection.
  */
-import { gmAddStyle } from '../core/gm.js';
+import { gmAddStyle, pageWindow } from '../core/gm.js';
+
+export const BILI_IP_COMMENT_SHADOW_CSS = `
+.bili-ip-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  margin-left: 10px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text3, #9499a0);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 18px;
+  letter-spacing: 0;
+  vertical-align: baseline;
+  white-space: nowrap;
+  user-select: none;
+  flex-shrink: 0;
+}
+:host([dark]) .bili-ip-badge {
+  color: var(--text3, #757a81);
+}
+@media (prefers-color-scheme: dark) {
+  .bili-ip-badge {
+    color: var(--text3, #757a81);
+  }
+}
+`;
+
+export const BILI_IP_CARD_SHADOW_CSS = `
+.bili-ip-badge {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text3, #9499a0);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 18px;
+  white-space: nowrap;
+  user-select: none;
+  flex-shrink: 0;
+}
+.bili-ip-card-meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin: 8px 0 4px 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-sizing: border-box;
+}
+.bili-ip-card-meta .bili-ip-badge--card-row {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  height: 18px;
+  line-height: 18px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  border-radius: 0;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text2, #61666d);
+  transition: color 0.15s ease;
+}
+.bili-ip-card-meta .bili-ip-card__icon {
+  display: inline-block;
+  flex-shrink: 0;
+  margin: 0 6px 0 0;
+  color: currentColor;
+}
+.bili-ip-card-meta .bili-ip-card__text {
+  color: var(--text2, #61666d);
+  line-height: 18px;
+}
+.bili-ip-card-meta .bili-ip-card__text--muted {
+  color: var(--text3, #9499a0);
+}
+.bili-ip-card-meta .bili-ip-card__text--auth {
+  color: var(--text2, #61666d);
+}
+.bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--empty {
+  color: var(--text3, #9499a0);
+}
+.bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth {
+  cursor: pointer;
+}
+.bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover,
+.bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover .bili-ip-card__text {
+  color: #00aeec;
+}
+.bili-ip-card-meta .bili-ip-card-uid {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  max-width: 100%;
+  height: 18px;
+  line-height: 18px;
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--text3, #9499a0);
+  cursor: pointer;
+  user-select: text;
+  white-space: nowrap;
+  transition: color 0.15s ease;
+}
+.bili-ip-card-meta .bili-ip-card-uid:hover {
+  color: #00aeec;
+}
+.bili-ip-card-meta .bili-ip-card-uid__text {
+  line-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.bili-ip-card-meta .bili-ip-card-uid__copied {
+  margin-left: 6px;
+  font-size: 11px;
+  color: #00aeec;
+}
+.bili-ip-skeleton {
+  display: inline-block;
+  width: 38px;
+  height: 11px;
+  border-radius: 3px;
+  vertical-align: middle;
+  background: linear-gradient(
+    90deg,
+    rgba(148, 153, 160, 0.16) 25%,
+    rgba(148, 153, 160, 0.32) 50%,
+    rgba(148, 153, 160, 0.16) 75%
+  );
+  background-size: 200% 100%;
+  animation: bili-ip-shimmer 1.2s ease-in-out infinite;
+}
+.bili-ip-skeleton--card {
+  width: 38px;
+  height: 10px;
+}
+@keyframes bili-ip-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bili-ip-skeleton { animation: none; }
+}
+:host([dark]) .bili-ip-skeleton {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.08) 25%,
+    rgba(255, 255, 255, 0.18) 50%,
+    rgba(255, 255, 255, 0.08) 75%
+  );
+  background-size: 200% 100%;
+}
+:host([dark]) .bili-ip-card-meta .bili-ip-badge--card-row,
+:host([dark]) .bili-ip-card-meta .bili-ip-card__text {
+  color: var(--text2, #a2a7ae);
+}
+:host([dark]) .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--empty,
+:host([dark]) .bili-ip-card-meta .bili-ip-card__text--muted,
+:host([dark]) .bili-ip-card-meta .bili-ip-card-uid {
+  color: var(--text3, #757a81);
+}
+:host([dark]) .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover,
+:host([dark]) .bili-ip-card-meta .bili-ip-badge--card-row.bili-ip-badge--auth:hover .bili-ip-card__text,
+:host([dark]) .bili-ip-card-meta .bili-ip-card-uid:hover {
+  color: #36b9ec;
+}
+`;
 
 export const BILI_IP_BADGE_CSS = `
 /* Default inline metadata (comments, sub-replies, dynamic/opus timestamps) */
@@ -378,7 +561,35 @@ html.bili_dark .bili-ip-badge--auth:not(.bili-ip-badge--banner):hover,
 `;
 
 let globalInjected = false;
-const styledShadows = new WeakSet();
+const styledShadows = new WeakMap();
+const sharedSheets = new Map();
+
+function getShadowCssByVariant(variant) {
+  if (variant === 'comment') return BILI_IP_COMMENT_SHADOW_CSS;
+  if (variant === 'card') return BILI_IP_CARD_SHADOW_CSS;
+  return BILI_IP_BADGE_CSS;
+}
+
+function getSharedStyleSheet(variant) {
+  if (sharedSheets.has(variant)) return sharedSheets.get(variant);
+  let sheet = null;
+  try {
+    const SheetCtor =
+      (pageWindow && typeof pageWindow.CSSStyleSheet === 'function' && pageWindow.CSSStyleSheet) ||
+      (typeof CSSStyleSheet === 'function' ? CSSStyleSheet : null);
+    if (SheetCtor) {
+      const s = new SheetCtor();
+      if (typeof s.replaceSync === 'function') {
+        s.replaceSync(getShadowCssByVariant(variant));
+        sheet = s;
+      }
+    }
+  } catch {
+    sheet = null;
+  }
+  sharedSheets.set(variant, sheet);
+  return sheet;
+}
 
 export function injectGlobalStyle() {
   if (globalInjected) return;
@@ -388,15 +599,35 @@ export function injectGlobalStyle() {
 
 /**
  * Ensure badge CSS is injected inside an open ShadowRoot.
+ * Prefers Constructable Stylesheets (`adoptedStyleSheets`) so hundreds of comment
+ * ShadowRoots share a single parsed CSSStyleSheet instance with zero CSS duplication.
  * @param {ShadowRoot | null | undefined} shadowRoot
+ * @param {'comment' | 'card' | 'full'} [variant]
  */
-export function ensureShadowStyle(shadowRoot) {
-  if (!shadowRoot || styledShadows.has(shadowRoot)) return;
-  styledShadows.add(shadowRoot);
+export function ensureShadowStyle(shadowRoot, variant = 'full') {
+  if (!shadowRoot) return;
+  const applied = styledShadows.get(shadowRoot);
+  if (applied === variant || applied === 'full') return;
+  styledShadows.set(shadowRoot, variant);
+
+  try {
+    if (Array.isArray(shadowRoot.adoptedStyleSheets)) {
+      const sheet = getSharedStyleSheet(variant);
+      if (sheet) {
+        if (!shadowRoot.adoptedStyleSheets.includes(sheet)) {
+          shadowRoot.adoptedStyleSheets = [...shadowRoot.adoptedStyleSheets, sheet];
+        }
+        return;
+      }
+    }
+  } catch {
+    // fallback to <style> injection when adoptedStyleSheets is restricted
+  }
+
   try {
     const style = document.createElement('style');
-    style.setAttribute('data-bili-ip-style', '1');
-    style.textContent = BILI_IP_BADGE_CSS;
+    style.setAttribute('data-bili-ip-style', variant);
+    style.textContent = getShadowCssByVariant(variant);
     shadowRoot.appendChild(style);
   } catch {
     // ignore closed/read-only shadow roots

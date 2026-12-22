@@ -115,24 +115,12 @@ export function initDynamicModule() {
       }
     }
 
-    // 3. Match against passiveStore.dynamics by dynId or (name + pubTime)
+    // 3. Match against passiveStore.dynamics by dynId or O(1) author name bucket
     let meta = dynId ? passiveStore.dynamics.get(dynId) : null;
     if (!meta) {
       const nameText = itemEl.querySelector('.bili-dyn-title__text')?.textContent?.trim() || '';
       const timeText = itemEl.querySelector('.bili-dyn-time')?.textContent?.trim() || '';
-      for (const candidate of passiveStore.dynamics.values()) {
-        if (candidate.name && candidate.name === nameText) {
-          if (
-            !timeText ||
-            !candidate.pubTime ||
-            timeText.includes(candidate.pubTime) ||
-            candidate.pubTime.includes(timeText)
-          ) {
-            meta = candidate;
-            break;
-          }
-        }
-      }
+      meta = passiveStore.findDynamicByNameAndTime(nameText, timeText);
     }
 
     // 4. Author mid (only from outer card header, not .bili-dyn-card-orig)
@@ -371,7 +359,15 @@ export function initDynamicModule() {
     }
   });
 
+  function isDynamicEligiblePage() {
+    const host = location.hostname;
+    if (host === 't.bilibili.com' || host.startsWith('space.bilibili.com')) return true;
+    const p = location.pathname;
+    return p.startsWith('/opus/') || /^\/read\/cv\d+/i.test(p) || p.startsWith('/v/topic/');
+  }
+
   function refresh() {
+    if (!isDynamicEligiblePage()) return;
     scanDynamicItems();
     hydrateOpusPage();
     hydrateArticlePage();

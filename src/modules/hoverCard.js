@@ -19,6 +19,35 @@ import { ensureShadowStyle } from '../ui/styles.js';
 
 const HOVER_SLOT = 'hover-home-ip';
 const observedShadows = new WeakSet();
+const LIGHT_HOVER_TRIGGER_SELECTOR =
+  'a[href*="space.bilibili.com/"], [data-user-profile-id], .header-avatar-wrap';
+
+function extractHoverTargetFromEvent(e) {
+  const target = e.target;
+  if (!target || target.nodeType !== 1) return null;
+
+  // For Shadow Hosts (events retargeted from inside open Shadow DOM), inspect composedPath
+  if (target.shadowRoot && typeof e.composedPath === 'function') {
+    return extractHoverTargetFromComposedPath(e.composedPath());
+  }
+
+  // Fast Light DOM path avoids allocating composedPath() on every pointerover
+  const match = typeof target.closest === 'function' ? target.closest(LIGHT_HOVER_TRIGGER_SELECTOR) : null;
+  if (!match) return null;
+  const pid = match.getAttribute('data-user-profile-id');
+  if (pid && /^\d+$/.test(pid)) return { mid: pid, el: match };
+  const href = match.getAttribute('href');
+  if (href && href.includes('space.bilibili.com/')) {
+    const mid = extractMidFromUrl(href);
+    if (mid) return { mid, el: match };
+  }
+  if (match.classList?.contains('header-avatar-wrap')) {
+    const popLink = match.querySelector('.avatar-panel-popover a[href*="space.bilibili.com/"]');
+    const mid = extractMidFromUrl(popLink?.getAttribute('href') || '');
+    if (mid) return { mid, el: match };
+  }
+  return null;
+}
 
 function extractHoverTargetFromComposedPath(path) {
   for (const node of path || []) {
@@ -90,7 +119,7 @@ export function initHoverCardModule({ openSettings }) {
     if (!sr) return;
     if (!observedShadows.has(sr)) {
       observedShadows.add(sr);
-      ensureShadowStyle(sr);
+      ensureShadowStyle(sr, 'card');
       const mo = new MutationObserver(() => updateShadowProfileCard(el));
       mo.observe(sr, { childList: true, subtree: true, attributes: true, attributeFilter: ['href'] });
     }
@@ -114,12 +143,14 @@ export function initHoverCardModule({ openSettings }) {
 
     const cached = getCachedHomeIp(mid);
     if (cached) {
-      upsertBadge(contentEl, HOVER_SLOT, buildCardBadge(cached, 'card-row', mid));
+      upsertBadge(contentEl, HOVER_SLOT, buildCardBadge(cached, 'card-row', mid), { shadowVariant: 'card' });
       return;
     }
 
     inFlightKeys.set(el, reqKey);
-    upsertBadge(contentEl, HOVER_SLOT, buildCardBadge({ status: 'loading' }, 'card-row', mid));
+    upsertBadge(contentEl, HOVER_SLOT, buildCardBadge({ status: 'loading' }, 'card-row', mid), {
+      shadowVariant: 'card',
+    });
 
     let res;
     try {
@@ -138,7 +169,7 @@ export function initHoverCardModule({ openSettings }) {
 
     const curContent = sr.querySelector('#content');
     if (!curContent) return;
-    upsertBadge(curContent, HOVER_SLOT, buildCardBadge(res, 'card-row', mid));
+    upsertBadge(curContent, HOVER_SLOT, buildCardBadge(res, 'card-row', mid), { shadowVariant: 'card' });
   }
 
   function insertLightBadge(cardEl, infoEl, footerSelector, badge) {
@@ -311,7 +342,7 @@ export function initHoverCardModule({ openSettings }) {
       (e) => {
         const s = getSettings();
         if (!s.enableHoverCard || !s.accessKey) return;
-        const found = extractHoverTargetFromComposedPath(e.composedPath ? e.composedPath() : [e.target]);
+        const found = extractHoverTargetFromEvent(e);
         if (!found) return;
         if (found.mid === dwellMid) return;
         cancelDwell();

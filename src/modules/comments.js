@@ -10,7 +10,7 @@
 import { getSettings, pageWindow } from '../core/gm.js';
 import { passiveStore } from '../core/interceptor.js';
 import { extractMidFromUrl, normalizeLocation } from '../core/location.js';
-import { createIpBadge, removeBadge, upsertBadge } from '../ui/badge.js';
+import { createIpBadge, isBadgeCurrent, removeBadge, upsertBadge } from '../ui/badge.js';
 import { ensureShadowStyle } from '../ui/styles.js';
 
 const observedRoots = new WeakSet();
@@ -20,6 +20,8 @@ const PUB_SLOT = 'comment-pub-ip';
 
 let commentHooksInstalled = false;
 let commentHooksActive = true;
+let litPrototypePatched = false;
+let hasPendingLitFallback = false;
 
 function escapeHtml(str) {
   return String(str)
@@ -116,18 +118,33 @@ function updateLitActionButtons(actionsEl) {
     return;
   }
 
-  const loc = getLitDataLocation(actionsEl);
+  let loc = getLitDataLocation(actionsEl);
   if (!loc) {
+    const litMeta = getLitDataMeta(actionsEl);
+    if (litMeta.rpid || litMeta.mid) {
+      loc = passiveStore.lookupReplyLocation(litMeta);
+    }
+  }
+  if (!loc) {
+    hasPendingLitFallback = true;
     return;
   }
-  ensureShadowStyle(sr);
+
+  const label = `IP属地：${loc}`;
+  if (isBadgeCurrent(pubdate, PUB_SLOT, 'publish', label, { mode: 'after' })) {
+    return;
+  }
+  ensureShadowStyle(sr, 'comment');
   const badge = createIpBadge({
     kind: 'publish',
     location: loc,
     surface: 'inline',
-    tooltip: `IP属地：${loc}`,
+    tooltip: label,
   });
-  upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after' });
+  const ok = upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after', shadowVariant: 'comment' });
+  if (!ok) {
+    hasPendingLitFallback = true;
+  }
 }
 
 function patchLitActionButtonsClass(ctor) {
@@ -136,6 +153,7 @@ function patchLitActionButtonsClass(ctor) {
     return ctor;
   }
   patchedLitPrototypes.add(proto);
+  litPrototypePatched = true;
   const origUpdate = proto.update;
   proto.update = function patchedUpdate(...args) {
     const res = origUpdate.apply(this, args);
@@ -259,15 +277,20 @@ function extractRendererDomMeta(rendererEl) {
 
 export function initCommentsModule() {
   let scheduled = false;
+  let pendingForceScan = false;
 
   function processCommentRenderer(rendererEl, enabled) {
     const sr = rendererEl.shadowRoot;
     if (!sr) return;
-    observeRoot(sr);
+    if (!litPrototypePatched) {
+      observeRoot(sr);
+    }
 
     const actions = sr.querySelector('bili-comment-action-buttons-renderer');
     if (actions && actions.shadowRoot) {
-      observeRoot(actions.shadowRoot);
+      if (!litPrototypePatched) {
+        observeRoot(actions.shadowRoot);
+      }
       const pubdate = actions.shadowRoot.querySelector('#pubdate');
       if (!pubdate) return;
       if (!enabled) {
@@ -288,43 +311,23 @@ export function initCommentsModule() {
         });
       }
       if (loc) {
-        ensureShadowStyle(actions.shadowRoot);
+        const label = `IP属地：${loc}`;
+        if (isBadgeCurrent(pubdate, PUB_SLOT, 'publish', label, { mode: 'after' })) {
+          return;
+        }
+        ensureShadowStyle(actions.shadowRoot, 'comment');
         const badge = createIpBadge({
           kind: 'publish',
           location: loc,
           surface: 'inline',
-          tooltip: `IP属地：${loc}`,
+          tooltip: label,
         });
-        upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after' });
+        upsertBadge(pubdate, PUB_SLOT, badge, { mode: 'after', shadowVariant: 'comment' });
       }
     }
   }
 
-  function scanShadowTree(root, enabled) {
-    if (!root) return;
-    observeRoot(root);
-
-    const hosts = root.querySelectorAll('bili-comments');
-    for (const h of hosts) {
-      if (h.shadowRoot) scanShadowTree(h.shadowRoot, enabled);
-    }
-
-    const threads = root.querySelectorAll('bili-comment-thread-renderer');
-    for (const t of threads) {
-      if (t.shadowRoot) scanShadowTree(t.shadowRoot, enabled);
-    }
-
-    const repliesBoxes = root.querySelectorAll('bili-comment-replies-renderer');
-    for (const rb of repliesBoxes) {
-      if (rb.shadowRoot) scanShadowTree(rb.shadowRoot, enabled);
-    }
-
-    const renderers = root.querySelectorAll('bili-comment-renderer, bili-comment-reply-renderer');
-    for (const r of renderers) {
-      processCommentRenderer(r, enabled);
-    }
-
-    // Legacy bbComment & Vue 3 non-shadow comment lists (`.reply-item`, `.sub-reply-item`, `.list-item`)
+  function scanLegacyItems(root, enabled) {
     const legacyItems = root.querySelectorAll('.reply-item, .sub-reply-item, .list-item');
     for (const item of legacyItems) {
       const timeEl = item.querySelector(
@@ -353,44 +356,89 @@ export function initCommentsModule() {
         });
       }
       if (loc) {
+        const label = `IP属地：${loc}`;
+        if (isBadgeCurrent(timeEl, PUB_SLOT, 'publish', label, { mode: 'after' })) {
+          continue;
+        }
         const badge = createIpBadge({
           kind: 'publish',
           location: loc,
           surface: 'inline',
-          tooltip: `IP属地：${loc}`,
+          tooltip: label,
         });
         upsertBadge(timeEl, PUB_SLOT, badge, { mode: 'after' });
       }
     }
   }
 
-  function scheduleScan() {
+  function scanShadowTree(root, enabled) {
+    if (!root) return;
+    if (!litPrototypePatched) {
+      observeRoot(root);
+    }
+
+    const hosts = root.querySelectorAll('bili-comments');
+    for (const h of hosts) {
+      if (h.shadowRoot) scanShadowTree(h.shadowRoot, enabled);
+    }
+
+    const threads = root.querySelectorAll('bili-comment-thread-renderer');
+    for (const t of threads) {
+      if (t.shadowRoot) scanShadowTree(t.shadowRoot, enabled);
+    }
+
+    const repliesBoxes = root.querySelectorAll('bili-comment-replies-renderer');
+    for (const rb of repliesBoxes) {
+      if (rb.shadowRoot) scanShadowTree(rb.shadowRoot, enabled);
+    }
+
+    const renderers = root.querySelectorAll('bili-comment-renderer, bili-comment-reply-renderer');
+    for (const r of renderers) {
+      processCommentRenderer(r, enabled);
+    }
+
+    scanLegacyItems(root, enabled);
+  }
+
+  function scheduleScan(force = false) {
+    if (force) pendingForceScan = true;
     if (scheduled) return;
     scheduled = true;
     setTimeout(() => {
       scheduled = false;
-      scanShadowTree(document, !!getSettings().enableComments);
+      const useForce = pendingForceScan;
+      pendingForceScan = false;
+      refresh({ force: useForce });
     }, 120);
   }
 
   function observeRoot(root) {
     if (!root || observedRoots.has(root)) return;
     observedRoots.add(root);
-    if (root instanceof ShadowRoot) {
-      ensureShadowStyle(root);
-    }
     const mo = new MutationObserver(() => {
-      scheduleScan();
+      scheduleScan(false);
     });
     mo.observe(root, { childList: true, subtree: true });
   }
 
   passiveStore.onUpdate((kind) => {
-    if (kind === 'reply') scheduleScan();
+    if (kind === 'reply') {
+      if (!litPrototypePatched || hasPendingLitFallback || document.querySelector('.reply-item, .sub-reply-item, .list-item')) {
+        scheduleScan(hasPendingLitFallback);
+      }
+    }
   });
 
-  function refresh() {
-    scanShadowTree(document, !!getSettings().enableComments);
+  function refresh({ force = false } = {}) {
+    const enabled = !!getSettings().enableComments;
+    if (force || !litPrototypePatched || hasPendingLitFallback) {
+      hasPendingLitFallback = false;
+      scanShadowTree(document, enabled);
+      return;
+    }
+    // When Lit custom element hook is active, routine mutations only need to handle
+    // non-Shadow legacy/Vue 3 comment lists (e.g. blackboard activity pages).
+    scanLegacyItems(document, enabled);
   }
 
   return { refresh };

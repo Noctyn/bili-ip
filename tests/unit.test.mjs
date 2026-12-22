@@ -13,7 +13,9 @@ import {
   extractDynDetailLocationFromGrpc,
 } from '../src/core/protobuf.js';
 import { TtlCache, RequestQueue, sharedCache } from '../src/core/cache.js';
-import { saveSettings } from '../src/core/gm.js';
+import { getSettings, invalidateSettingsCache, saveSettings } from '../src/core/gm.js';
+import { ensureShadowStyle } from '../src/ui/styles.js';
+import { upsertBadge } from '../src/ui/badge.js';
 import {
   parseSpaceTagLocation,
   getCachedHomeIp,
@@ -428,4 +430,183 @@ test('injectBbCommentLocationHtml handles standard reply-time, variation time, e
 
   assert.equal(injectBbCommentLocationHtml(standard, ''), standard);
   assert.equal(injectBbCommentLocationHtml(standard, '20浏览'), standard);
+});
+
+test('TtlCache debounces persistence flushes and supports flushNow()', async () => {
+  let setCalls = 0;
+  let lastSaved = null;
+  globalThis.__BILI_IP_GM_BRIDGE__ = {
+    getValue() {
+      return undefined;
+    },
+    setValue(_k, v) {
+      setCalls++;
+      lastSaved = v;
+    },
+  };
+  try {
+    const cache = new TtlCache({ maxMemory: 50, persist: true, flushDelayMs: 60 });
+    for (let i = 0; i < 20; i++) {
+      cache.set(`k${i}`, `v${i}`, 60000);
+    }
+    assert.equal(setCalls, 0, 'Rapid writes should be coalesced instead of flushing synchronously');
+    await new Promise((r) => setTimeout(r, 90));
+    assert.equal(setCalls, 1, '20 rapid writes should trigger only 1 debounced flush');
+    assert.equal(Object.keys(lastSaved).length, 20);
+
+    cache.set('k20', 'v20', 60000);
+    assert.equal(setCalls, 1);
+    cache.flushNow();
+    assert.equal(setCalls, 2, 'flushNow() should immediately persist dirty entries');
+  } finally {
+    delete globalThis.__BILI_IP_GM_BRIDGE__;
+    invalidateSettingsCache();
+  }
+});
+
+test('getSettings memoizes GM reads and refreshes when saveSettings updates values', () => {
+  let getCalls = 0;
+  let store = { enableComments: true, accessKey: '' };
+  globalThis.__BILI_IP_GM_BRIDGE__ = {
+    getValue() {
+      getCalls++;
+      return store;
+    },
+    setValue(_k, v) {
+      store = v;
+    },
+  };
+  try {
+    invalidateSettingsCache();
+    const s1 = getSettings();
+    const s2 = getSettings();
+    const s3 = getSettings();
+    assert.equal(getCalls, 1, 'Repeated getSettings() calls should hit memory cache');
+    assert.equal(s1, s2);
+    assert.equal(s2, s3);
+
+    saveSettings({ enableComments: false, accessKey: 'tok123' });
+    const s4 = getSettings();
+    assert.equal(s4.enableComments, false);
+    assert.equal(s4.accessKey, 'tok123');
+    assert.equal(getCalls, 1, 'saveSettings() should update cache in place without extra GM reads');
+  } finally {
+    delete globalThis.__BILI_IP_GM_BRIDGE__;
+    invalidateSettingsCache();
+  }
+});
+
+test('passiveStore enforces map bounds, indexes dynamics by author name, and clears replies', () => {
+  passiveStore.clearReplies();
+  for (let i = 0; i < 2600; i++) {
+    passiveStore.ingestRepliesPayload({
+      data: {
+        replies: [
+          {
+            rpid_str: `r${i}`,
+            mid: i + 1,
+            content: { message: `msg-${i}` },
+            reply_control: { location: 'IP属地：广东', time_desc: `t-${i}` },
+          },
+        ],
+      },
+    });
+  }
+  assert.ok(passiveStore.replyById.size <= 2500, 'replyById should be bounded');
+  assert.equal(passiveStore.lookupReplyLocation({ rpid: 'r0' }), '', 'Oldest entry should be evicted');
+  assert.equal(passiveStore.lookupReplyLocation({ rpid: 'r2599' }), '广东', 'Newest entry should remain');
+
+  passiveStore.clearReplies();
+  assert.equal(passiveStore.replyById.size, 0);
+
+  passiveStore.ingestDynamicPayload({
+    data: {
+      items: [
+        {
+          id_str: '9990001',
+          type: 'DYNAMIC_TYPE_DRAW',
+          modules: {
+            module_author: { mid: 42, name: '测试UP', pub_time: '5分钟前', pub_location_text: 'IP属地：江苏' },
+          },
+        },
+      ],
+    },
+  });
+  const hit = passiveStore.findDynamicByNameAndTime('测试UP', '5分钟前');
+  assert.equal(hit?.id, '9990001');
+  assert.equal(hit?.pubLocationText, '江苏');
+});
+
+test('ensureShadowStyle shares one Constructable CSSStyleSheet across ShadowRoots', () => {
+  const prevCtor = globalThis.CSSStyleSheet;
+  let constructed = 0;
+  class MockCSSStyleSheet {
+    constructor() {
+      constructed++;
+      this.cssText = '';
+    }
+    replaceSync(text) {
+      this.cssText = text;
+    }
+  }
+  globalThis.CSSStyleSheet = MockCSSStyleSheet;
+  try {
+    const sr1 = { adoptedStyleSheets: [] };
+    const sr2 = { adoptedStyleSheets: [] };
+    ensureShadowStyle(sr1, 'comment');
+    ensureShadowStyle(sr2, 'comment');
+    assert.equal(constructed, 1, 'Multiple comment ShadowRoots should share one CSSStyleSheet instance');
+    assert.equal(sr1.adoptedStyleSheets.length, 1);
+    assert.equal(sr1.adoptedStyleSheets[0], sr2.adoptedStyleSheets[0]);
+    assert.ok(sr1.adoptedStyleSheets[0].cssText.includes('.bili-ip-badge'));
+    assert.ok(!sr1.adoptedStyleSheets[0].cssText.includes('.bili-ip-card-meta'), 'Comment sheet should omit card CSS');
+  } finally {
+    if (prevCtor === undefined) delete globalThis.CSSStyleSheet;
+    else globalThis.CSSStyleSheet = prevCtor;
+  }
+});
+
+test('upsertBadge skips getComputedStyle when existing badge is unchanged', () => {
+  const prevGcs = globalThis.getComputedStyle;
+  let gcsCalls = 0;
+  globalThis.getComputedStyle = () => {
+    gcsCalls++;
+    return { fontSize: '13px', lineHeight: '18px' };
+  };
+  try {
+    const attrs = new Map([
+      ['data-bili-ip-slot', 'comment-pub-ip'],
+      ['data-bili-ip-kind', 'publish'],
+    ]);
+    const existing = {
+      textContent: 'IP属地：广东',
+      hasAttribute: (k) => attrs.has(k),
+      getAttribute: (k) => attrs.get(k) ?? null,
+      replaceWith() {
+        throw new Error('Should not replace unchanged badge');
+      },
+    };
+    const parentContainer = {
+      querySelector: (sel) => (sel === '[data-bili-ip-slot="comment-pub-ip"]' ? existing : null),
+    };
+    const timeEl = {
+      isConnected: true,
+      parentNode: parentContainer,
+      getRootNode: () => null,
+    };
+    const nextBadge = {
+      textContent: 'IP属地：广东',
+      classList: { contains: () => false, add: () => {} },
+      style: {},
+      hasAttribute: (k) => k === 'data-bili-ip-kind',
+      getAttribute: (k) => (k === 'data-bili-ip-kind' ? 'publish' : null),
+      setAttribute: () => {},
+    };
+    const ok = upsertBadge(timeEl, 'comment-pub-ip', nextBadge, { mode: 'after' });
+    assert.equal(ok, true);
+    assert.equal(gcsCalls, 0, 'Unchanged badge should short-circuit before calling getComputedStyle');
+  } finally {
+    if (prevGcs === undefined) delete globalThis.getComputedStyle;
+    else globalThis.getComputedStyle = prevGcs;
+  }
 });

@@ -8,6 +8,8 @@
  */
 import { pageWindow } from './gm.js';
 
+const settledDocuments = new WeakSet();
+
 function readVueMarker(obj) {
   if (!obj || (typeof obj !== 'object' && typeof obj !== 'function')) return false;
   return Boolean(obj.__vue__ || obj.__vue_app__ || obj.__vueParentComponent);
@@ -39,6 +41,7 @@ export function isHostHydrating(
   doc = typeof document !== 'undefined' ? document : null
 ) {
   if (!doc) return false;
+  if (settledDocuments.has(doc)) return false;
 
   // 1) Host or any ancestor (including traversing ShadowRoot host boundaries) still has Vue 2 SSR marker
   let node = host;
@@ -83,6 +86,7 @@ export function isDocumentHydrating(
   doc = typeof document !== 'undefined' ? document : null
 ) {
   if (!doc) return false;
+  if (settledDocuments.has(doc)) return false;
   const app = typeof doc.getElementById === 'function' ? doc.getElementById('app') : null;
   if (app) {
     return isHostHydrating(app, win, doc);
@@ -133,9 +137,13 @@ export function createHydrationGate({
 
   function resetSettle() {
     hydratedAt = 0;
+    if (doc) settledDocuments.delete(doc);
   }
 
   function canInject(host = null) {
+    if (doc && settledDocuments.has(doc)) {
+      return true;
+    }
     if (isDocumentHydrating(win, doc) || (host && isHostHydrating(host, win, doc))) {
       hydratedAt = 0;
       return false;
@@ -157,7 +165,11 @@ export function createHydrationGate({
       return false;
     }
 
-    return t - hydratedAt >= settleMs;
+    const ready = t - hydratedAt >= settleMs;
+    if (ready && doc && !host) {
+      settledDocuments.add(doc);
+    }
+    return ready;
   }
 
   function whenReady(callback, pollMs = 200) {

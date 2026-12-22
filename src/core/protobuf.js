@@ -34,8 +34,11 @@ export function pbBytes(fieldNo, bytes) {
   return pbConcat(pbVarint((fieldNo << 3) | 2), pbVarint(bytes.length), bytes);
 }
 
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
 export function pbStr(fieldNo, str) {
-  return pbBytes(fieldNo, new TextEncoder().encode(str));
+  return pbBytes(fieldNo, textEncoder.encode(str));
 }
 
 export function pbInt(fieldNo, val) {
@@ -143,7 +146,7 @@ export function extractDynDetailLocationFromGrpc(rawBuffer) {
     const authorFields = pbDecodeFields(authorField.value);
     const locField = authorFields.find((f) => f.fieldNo === 14 && f.wireType === 2);
     if (locField) {
-      return new TextDecoder().decode(locField.value);
+      return textDecoder.decode(locField.value);
     }
   }
   return '';

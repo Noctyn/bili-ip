@@ -9,22 +9,44 @@ export const TTL_DYN_IP = 7 * 24 * 60 * 60 * 1000;
 
 const CACHE_STORAGE_KEY = 'bili_ip_cache_v1';
 const MAX_PERSISTED_ENTRIES = 600;
+const DEFAULT_FLUSH_DELAY_MS = 1500;
 
 export class TtlCache {
   /**
-   * @param {{ maxMemory?: number, persist?: boolean }} [opts]
+   * @param {{ maxMemory?: number, persist?: boolean, flushDelayMs?: number }} [opts]
    */
   constructor(opts = {}) {
     this.maxMemory = opts.maxMemory || 1200;
     this.persist = opts.persist !== false;
+    this.flushDelayMs = opts.flushDelayMs !== undefined ? opts.flushDelayMs : DEFAULT_FLUSH_DELAY_MS;
     this.mem = new Map();
     this.loaded = false;
+    this._dirty = false;
+    this._flushTimer = null;
+    this._unloadHooked = false;
+  }
+
+  _bindUnloadFlush() {
+    if (!this.persist || this._unloadHooked) return;
+    this._unloadHooked = true;
+    const onFlush = () => {
+      if (this._dirty) this.flushNow();
+    };
+    if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+      window.addEventListener('pagehide', onFlush);
+    }
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') onFlush();
+      });
+    }
   }
 
   _ensureLoaded() {
     if (this.loaded) return;
     this.loaded = true;
     if (!this.persist) return;
+    this._bindUnloadFlush();
     const raw = gmGet(CACHE_STORAGE_KEY, null);
     if (raw && typeof raw === 'object') {
       const now = Date.now();
@@ -38,6 +60,7 @@ export class TtlCache {
 
   _flush() {
     if (!this.persist) return;
+    this._dirty = false;
     const now = Date.now();
     const obj = {};
     const entries = [...this.mem.entries()].filter(([, e]) => e.exp > now);
@@ -46,6 +69,37 @@ export class TtlCache {
       obj[k] = e;
     }
     gmSet(CACHE_STORAGE_KEY, obj);
+  }
+
+  _scheduleFlush() {
+    if (!this.persist) return;
+    this._bindUnloadFlush();
+    this._dirty = true;
+    if (this.flushDelayMs <= 0) {
+      this._flush();
+      return;
+    }
+    if (this._flushTimer !== null) return;
+    this._flushTimer = setTimeout(() => {
+      this._flushTimer = null;
+      if (this._dirty) this._flush();
+    }, this.flushDelayMs);
+    if (typeof this._flushTimer?.unref === 'function') {
+      this._flushTimer.unref();
+    }
+  }
+
+  /**
+   * Immediately persist any pending dirty cache entries.
+   */
+  flushNow() {
+    if (this._flushTimer !== null) {
+      clearTimeout(this._flushTimer);
+      this._flushTimer = null;
+    }
+    if (this._dirty) {
+      this._flush();
+    }
   }
 
   /**
@@ -79,10 +133,15 @@ export class TtlCache {
       const firstKey = this.mem.keys().next().value;
       this.mem.delete(firstKey);
     }
-    this._flush();
+    this._scheduleFlush();
   }
 
   clear() {
+    if (this._flushTimer !== null) {
+      clearTimeout(this._flushTimer);
+      this._flushTimer = null;
+    }
+    this._dirty = false;
     this.mem.clear();
     this.loaded = true;
     if (this.persist) gmSet(CACHE_STORAGE_KEY, {});
